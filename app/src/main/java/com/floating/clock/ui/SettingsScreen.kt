@@ -316,6 +316,7 @@ fun MainSettingsView(
     val triggerHaptic = rememberChronosHaptic(isHapticEnabled)
 
     var hasNotifPermission by remember { mutableStateOf(hasSystemNotificationPermission(context)) }
+    var showWidgetPinDialog by remember { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -444,6 +445,40 @@ fun MainSettingsView(
                     subtitle = strings.settingHapticSubtitle,
                     checked = isHapticEnabled,
                     onCheckedChange = onToggleHaptic
+                )
+
+                // Card 7: Desktop Widget Management & Pin to Home Screen
+                TactileSettingCard(
+                    iconComposable = { WidgetGridIcon(tint = iconTint) },
+                    title = strings.settingWidgetTitle,
+                    subtitle = strings.settingWidgetSubtitle,
+                    value = "Pin",
+                    onClick = {
+                        triggerHaptic(HapticCue.SUBTLE_TAP)
+                        showWidgetPinDialog = true
+                    }
+                )
+            }
+
+            if (showWidgetPinDialog) {
+                ChronosWidgetPinDialog(
+                    onDismiss = { showWidgetPinDialog = false },
+                    onPinWidget = {
+                        triggerHaptic(HapticCue.SUBTLE_TAP)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            val appWidgetManager = android.appwidget.AppWidgetManager.getInstance(context)
+                            val myProvider = android.content.ComponentName(context, com.floating.clock.widget.ChronosClockWidgetReceiver::class.java)
+                            if (appWidgetManager.isRequestPinAppWidgetSupported) {
+                                appWidgetManager.requestPinAppWidget(myProvider, null, null)
+                                Toast.makeText(context, strings.widgetPinSuccessToast, Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, strings.widgetManualInstruction, Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            Toast.makeText(context, strings.widgetManualInstruction, Toast.LENGTH_LONG).show()
+                        }
+                        showWidgetPinDialog = false
+                    }
                 )
             }
 
@@ -2338,4 +2373,113 @@ fun NotificationSettingsView(
             }
         }
     }
+}
+
+@Composable
+fun ChronosWidgetPinDialog(
+    onDismiss: () -> Unit,
+    onPinWidget: () -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    val strings = LocalAppStrings.current
+    val dlgBg = if (isDark) ChronosSurfaceContainer else Color.White
+    val titleColor = if (isDark) ChronosOnSurface else Color(0xFF1A1B1F)
+    val bodyColor = if (isDark) ChronosOnSurfaceVariant else Color(0xFF5A5D64)
+    val previewBg = if (isDark) ChronosSurfaceContainerLowest else Color(0xFFF3F4F6)
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = dlgBg,
+        titleContentColor = titleColor,
+        textContentColor = bodyColor,
+        shape = RoundedCornerShape(20.dp),
+        icon = {
+            WidgetGridIcon(
+                tint = if (isDark) ChronosPrimary else Color(0xFFF97316),
+                modifier = Modifier.size(36.dp)
+            )
+        },
+        title = {
+            Text(
+                text = strings.widgetPinDialogTitle,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                color = titleColor
+            )
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = strings.widgetPinDialogSubtitle,
+                    fontSize = 14.sp,
+                    color = bodyColor
+                )
+
+                Surface(
+                    color = previewBg,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "CHRONOS CLOCK • PREVIEW",
+                            fontSize = 11.sp,
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDark) ChronosPrimary else Color(0xFFF97316)
+                        )
+                        Surface(
+                            color = Color(0xFF0B0C0E),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "14:52:38",
+                                    fontSize = 26.sp,
+                                    fontFamily = JetBrainsMono,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFFC688)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = strings.widgetManualInstruction,
+                    fontSize = 12.sp,
+                    color = bodyColor.copy(alpha = 0.8f)
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.Button(
+                onClick = onPinWidget,
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = if (isDark) ChronosPrimary else Color(0xFFF97316),
+                    contentColor = if (isDark) ChronosOnPrimary else Color.White
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(strings.widgetPinBtn, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text(strings.modalLaterBtn, color = bodyColor)
+            }
+        }
+    )
 }

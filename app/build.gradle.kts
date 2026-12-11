@@ -93,6 +93,10 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     
+    // Jetpack Glance AppWidget
+    implementation(libs.androidx.glance.appwidget)
+    implementation(libs.androidx.glance.material3)
+
     // AdMob SDK
     implementation("com.google.android.gms:play-services-ads:23.6.0")
 

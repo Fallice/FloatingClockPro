@@ -649,4 +649,56 @@ fun DisplayMonitorIcon(
     }
 }
 
+@Composable
+fun WidgetGridIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(22.dp)) {
+        val strokeWidth = size.width * 0.085f
+        val w = size.width
+        val h = size.height
+
+        val gap = w * 0.12f
+        val boxW = (w - gap - strokeWidth * 2) / 2f
+        val boxH = (h - gap - strokeWidth * 2) / 2f
+
+        // Top-Left
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f),
+            size = Size(boxW, boxH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(boxW * 0.25f, boxW * 0.25f),
+            style = Stroke(width = strokeWidth)
+        )
+
+        // Top-Right
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(strokeWidth / 2f + boxW + gap, strokeWidth / 2f),
+            size = Size(boxW, boxH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(boxW * 0.25f, boxW * 0.25f),
+            style = Stroke(width = strokeWidth)
+        )
+
+        // Bottom-Left
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f + boxH + gap),
+            size = Size(boxW, boxH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(boxW * 0.25f, boxW * 0.25f),
+            style = Stroke(width = strokeWidth)
+        )
+
+        // Bottom-Right
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(strokeWidth / 2f + boxW + gap, strokeWidth / 2f + boxH + gap),
+            size = Size(boxW, boxH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(boxW * 0.25f, boxW * 0.25f),
+            style = Stroke(width = strokeWidth)
+        )
+    }
+}
+
 
