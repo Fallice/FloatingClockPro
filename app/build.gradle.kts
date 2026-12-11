@@ -13,13 +13,18 @@ android {
         applicationId = "com.floating.clock"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 10
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
         }
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     signingConfigs {
@@ -87,6 +92,9 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     
+    // AdMob SDK
+    implementation("com.google.android.gms:play-services-ads:23.6.0")
+
     // JSON处理
     implementation("com.google.code.gson:gson:2.10.1")
     

@@ -85,7 +85,11 @@ class FloatingClockView(private val context: Context) {
             text = getCurrentTimeString()
             typeface = android.graphics.Typeface.MONOSPACE
             setPadding(40, 20, 40, 20)
-            setBackgroundColor(Color.parseColor("#DD000000"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#121317"))
+                cornerRadius = 36f
+                setStroke(2, Color.parseColor("#383C45"))
+            }
             
             // 设置最小尺寸
             minWidth = 300

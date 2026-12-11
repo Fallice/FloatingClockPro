@@ -6,22 +6,30 @@ import com.floating.clock.R
 import java.util.*
 
 data class ClockConfig(
-    val id: String = UUID.randomUUID().toString(),
-    val name: String = "clock_local",
+    val id: String = "master_clock",
+    val name: String = "Chronos Clock",
     val timeZoneId: String = TimeZone.getDefault().id,
+    val timezoneMode: String = "system",    // "system" or specific TimeZone ID
+    val themeMode: String = "system",       // "system", "dark", "light"
+    val languageCode: String = "system",    // "system", "en", "zh-CN", "zh-TW", "ja", "es", "de", "fr"
     val is24HourFormat: Boolean = true,
-    val showDate: Boolean = false,
-    val showWeekday: Boolean = false,
+    val showDate: Boolean = true,
+    val showWeekday: Boolean = true,
     val showCentiseconds: Boolean = true,
+    val isHapticEnabled: Boolean = true,
+    val isLocked: Boolean = false,
+    val isNtpSyncEnabled: Boolean = true,
+    val isNotificationControlsEnabled: Boolean = false,
     
     // 样式配置
-    val textColor: Long = 0xFFFFFFFF,
-    val backgroundColor: Long = 0xDD000000,
-    val borderColor: Long = 0x88FFFFFF,
-    val textSize: Float = 24f,
-    val transparency: Float = 0.9f,
+    val textColor: Long = 0xFFFFC688,       // Amber Filament
+    val backgroundColor: Long = 0xFF121316, // Anodized Obsidian
+    val borderColor: Long = 0xFF544433,     // Bevel Rim
+    val textSize: Float = 28f,
+    val transparency: Float = 0.95f,
+    val overlayScale: Float = 1.0f,
     val cornerRadius: Float = 16f,
-    val borderWidth: Float = 3f,
+    val borderWidth: Float = 2f,
     
     // 位置配置
     val x: Int = 50,
@@ -30,7 +38,7 @@ data class ClockConfig(
     // 显示配置
     val isEnabled: Boolean = true
 ) {
-    fun getDisplayColor(colorLong: Long): androidx.compose.ui.graphics.Color {
+    fun getDisplayColor(colorLong: Long): Color {
         return Color(colorLong)
     }
     
@@ -40,10 +48,9 @@ data class ClockConfig(
 
     fun getLocalizedName(context: Context): String {
         return when (name) {
-            "本地时钟", "Local Clock", "clock_local" -> context.getString(R.string.clock_local)
-            "UTC时钟", "UTC Clock", "clock_utc" -> context.getString(R.string.clock_utc)
-            "纽约时钟", "New York Clock", "clock_newyork" -> context.getString(R.string.clock_newyork)
-            "新时钟", "New Clock" -> context.getString(R.string.new_clock)
+            "本地时钟", "Local Clock", "clock_local", "Chronos Clock" -> "Chronos Clock"
+            "UTC时钟", "UTC Clock", "clock_utc" -> "UTC Clock"
+            "纽约时钟", "New York Clock", "clock_newyork" -> "New York Clock"
             else -> name
         }
     }
@@ -56,16 +63,13 @@ enum class ClockTheme(
     val backgroundColor: Long,
     val borderColor: Long
 ) {
-    DARK(R.string.theme_dark, "深色主题", 0xFFFFFFFF, 0xDD000000, 0x88FFFFFF),
-    LIGHT(R.string.theme_light, "浅色主题", 0xFF000000, 0xDDFFFFFF, 0x88000000),
-    BLUE(R.string.theme_blue, "蓝色主题", 0xFFFFFFFF, 0xDD1976D2, 0x8864B5F6),
-    GREEN(R.string.theme_green, "绿色主题", 0xFFFFFFFF, 0xDD388E3C, 0x8881C784),
-    RED(R.string.theme_red, "红色主题", 0xFFFFFFFF, 0xDDD32F2F, 0x88EF5350),
-    PURPLE(R.string.theme_purple, "紫色主题", 0xFFFFFFFF, 0xDD7B1FA2, 0x88BA68C8),
-    TRANSPARENT(R.string.theme_transparent, "透明主题", 0xFFFFFFFF, 0x66000000, 0x44FFFFFF);
+    DARK(R.string.theme_dark, "Dark Mode", 0xFFFFC688, 0xFF121316, 0xFF544433),
+    LIGHT(R.string.theme_light, "Light Mode", 0xFF111215, 0xFFF5F5F7, 0xFFD0D0D5),
+    AMBER_TACTILE(R.string.theme_blue, "Amber Filament", 0xFFFF9F0A, 0xFF0D0E11, 0xFF885200),
+    PHOSPHOR_GREEN(R.string.theme_green, "Gauge Phosphor", 0xFF30D158, 0xFF0B0C0E, 0xFF004615);
 
     fun getLocalizedDisplayName(context: Context): String {
-        return context.getString(stringResId)
+        return displayName
     }
 }
 
@@ -73,20 +77,12 @@ object ClockPresets {
     fun getDefaultConfigs(): List<ClockConfig> {
         return listOf(
             ClockConfig(
-                name = "clock_local",
-                timeZoneId = TimeZone.getDefault().id
-            ),
-            ClockConfig(
-                name = "clock_utc", 
-                timeZoneId = "UTC",
-                x = 50,
-                y = 300
-            ),
-            ClockConfig(
-                name = "clock_newyork",
-                timeZoneId = "America/New_York",
-                x = 50,
-                y = 400
+                id = "master_clock",
+                name = "Chronos Clock",
+                timeZoneId = TimeZone.getDefault().id,
+                timezoneMode = "system",
+                themeMode = "system",
+                languageCode = "system"
             )
         )
     }

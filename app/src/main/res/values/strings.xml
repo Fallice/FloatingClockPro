@@ -92,6 +92,7 @@
     <string name="service_channel_description">保持悬浮时钟运行</string>
     <string name="service_notification_title">悬浮时钟</string>
     <string name="service_notification_text">悬浮时钟正在运行</string>
+    <string name="tile_label">悬浮时钟</string>
     
     <!-- Clock Info Display -->
     <string name="clock_info_timezone">🌍 时区: %s</string>

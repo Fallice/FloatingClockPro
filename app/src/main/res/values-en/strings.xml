@@ -92,6 +92,7 @@
     <string name="service_channel_description">Keep floating clock running</string>
     <string name="service_notification_title">Floating Clock</string>
     <string name="service_notification_text">Floating clock is running</string>
+    <string name="tile_label">Floating Clock</string>
     
     <!-- Clock Info Display -->
     <string name="clock_info_timezone">🌍 Timezone: %s</string>
