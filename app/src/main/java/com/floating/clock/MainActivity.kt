@@ -1,19 +1,27 @@
 package com.floating.clock
 
+import android.content.Context
+import android.content.Intent
 import android.graphics.BlurMaskFilter
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +33,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -75,9 +84,11 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "MainActivity"
+        const val EXTRA_QUICK_TOGGLE_FLOAT = "extra_quick_toggle_float"
     }
 
     private lateinit var clockManager: MultiClockManager
+    private var pendingWidgetQuickFloat = false
 
     private val overlayPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -92,9 +103,36 @@ class MainActivity : ComponentActivity() {
         if (PermissionHelper.hasOverlayPermission(this)) {
             Log.d(TAG, "Permission granted")
             Toast.makeText(this, strings.toastPermissionGranted, Toast.LENGTH_SHORT).show()
+            if (pendingWidgetQuickFloat && ::clockManager.isInitialized) {
+                pendingWidgetQuickFloat = false
+                clockManager.startClock(clockManager.getRepository().getMasterClock().id)
+            }
         } else {
+            pendingWidgetQuickFloat = false
             Log.w(TAG, "Permission denied")
             Toast.makeText(this, strings.toastPermissionRequired, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWidgetQuickFloatIntent(intent)
+    }
+
+    private fun handleWidgetQuickFloatIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_QUICK_TOGGLE_FLOAT, false) != true) return
+        intent.removeExtra(EXTRA_QUICK_TOGGLE_FLOAT)
+        if (!::clockManager.isInitialized) return
+        if (PermissionHelper.hasOverlayPermission(this)) {
+            if (clockManager.isAnyClockActive()) {
+                clockManager.stopAllClocks()
+            } else {
+                clockManager.startClock(clockManager.getRepository().getMasterClock().id)
+            }
+        } else {
+            pendingWidgetQuickFloat = true
+            PermissionHelper.requestOverlayPermission(overlayPermissionLauncher)
         }
     }
 
@@ -103,6 +141,7 @@ class MainActivity : ComponentActivity() {
         Log.d(TAG, "MainActivity onCreate")
 
         clockManager = MultiClockManager.getInstance(this)
+        handleWidgetQuickFloatIntent(intent)
 
         try {
             val requestConfig = MobileAds.getRequestConfiguration().toBuilder()
@@ -117,7 +156,7 @@ class MainActivity : ComponentActivity() {
         }
 
         try {
-            enableEdgeToEdge()
+            WindowCompat.setDecorFitsSystemWindows(window, false)
             setContent {
                 val repository = clockManager.getRepository()
                 val themeMode by repository.themeMode.collectAsState()
@@ -126,6 +165,14 @@ class MainActivity : ComponentActivity() {
                 val systemDark = isSystemInDarkTheme()
                 val isDarkTheme = resolveIsDarkTheme(themeMode, systemDark)
                 val appStrings = remember(languageCode) { getAppStrings(languageCode) }
+
+                LaunchedEffect(isDarkTheme) {
+                    WindowCompat.setDecorFitsSystemWindows(window, false)
+                    WindowInsetsControllerCompat(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !isDarkTheme
+                        isAppearanceLightNavigationBars = !isDarkTheme
+                    }
+                }
 
                 MyApplicationTheme(
                     darkTheme = isDarkTheme,
@@ -138,24 +185,58 @@ class MainActivity : ComponentActivity() {
                         currentScreen = "home"
                     }
 
-                    when (currentScreen) {
-                        "home" -> {
-                            MainScreen(
-                                clockManager = clockManager,
-                                onNavigateToSettings = { currentScreen = "settings" },
-                                onRequestPermission = {
-                                    if (!PermissionHelper.hasOverlayPermission(this)) {
-                                        PermissionHelper.requestOverlayPermission(overlayPermissionLauncher)
-                                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(if (isDarkTheme) ChronosSurface else ChronosLightSettingsSurface)
+                    ) {
+                        AnimatedContent(
+                            targetState = currentScreen,
+                            transitionSpec = {
+                                if (targetState == "settings") {
+                                    ContentTransform(
+                                        targetContentEnter = slideInHorizontally(
+                                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                                        ) { it },
+                                        initialContentExit = slideOutHorizontally(
+                                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                                        ) { -it / 5 },
+                                        targetContentZIndex = 1f
+                                    )
+                                } else {
+                                    ContentTransform(
+                                        targetContentEnter = slideInHorizontally(
+                                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                                        ) { -it / 5 },
+                                        initialContentExit = slideOutHorizontally(
+                                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                                        ) { it },
+                                        targetContentZIndex = 0f
+                                    )
                                 }
-                            )
-                        }
-                        "settings" -> {
-                            SettingsScreen(
-                                repository = repository,
-                                ntpSyncManager = clockManager.ntpSyncManager,
-                                onBack = { currentScreen = "home" }
-                            )
+                            },
+                            label = "MainNavigationTransition"
+                        ) { screen ->
+                            when (screen) {
+                                "home" -> {
+                                    MainScreen(
+                                        clockManager = clockManager,
+                                        onNavigateToSettings = { currentScreen = "settings" },
+                                        onRequestPermission = {
+                                            if (!PermissionHelper.hasOverlayPermission(this@MainActivity)) {
+                                                PermissionHelper.requestOverlayPermission(overlayPermissionLauncher)
+                                            }
+                                        }
+                                    )
+                                }
+                                "settings" -> {
+                                    SettingsScreen(
+                                        repository = repository,
+                                        ntpSyncManager = clockManager.ntpSyncManager,
+                                        onBack = { currentScreen = "home" }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -183,6 +264,7 @@ fun MainScreen(
     val isMasterActive by repository.isMasterActive.collectAsState()
     val ntpState by clockManager.ntpSyncManager.syncState.collectAsState()
     val isDark = LocalIsDarkTheme.current
+    val strings = LocalAppStrings.current
     val hapticEnabled = LocalHapticEnabled.current
     val triggerHaptic = rememberChronosHaptic(hapticEnabled)
     val context = LocalContext.current
@@ -196,6 +278,7 @@ fun MainScreen(
 
     var hasPermission by remember { mutableStateOf(PermissionHelper.hasOverlayPermission(context)) }
     var showPermissionBottomSheet by remember { mutableStateOf(false) }
+    var showStoreReviewModal by remember { mutableStateOf(false) }
 
     // Refresh permission state cleanly whenever returning to foreground
     DisposableEffect(lifecycleOwner, context) {
@@ -314,7 +397,7 @@ fun MainScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
-                    .statusBarsPadding()
+                    .displayCutoutPadding()
                     .padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
@@ -387,6 +470,10 @@ fun MainScreen(
                             if (isMasterActive) {
                                 triggerHaptic(HapticCue.SWITCH_OFF)
                                 clockManager.stopClock(masterConfig.id)
+                                if (!repository.hasShownStoreReviewPrompt()) {
+                                    repository.markStoreReviewPromptShown()
+                                    showStoreReviewModal = true
+                                }
                             } else {
                                 triggerHaptic(HapticCue.SWITCH_ON)
                                 clockManager.startClock(masterConfig.id)
@@ -407,6 +494,19 @@ fun MainScreen(
             onOpenSettingsAndGrant = {
                 showPermissionBottomSheet = false
                 onRequestPermission()
+            }
+        )
+
+        // First-stop Store Review Guidance Modal
+        BackHandler(enabled = showStoreReviewModal) {
+            showStoreReviewModal = false
+        }
+        StoreReviewBottomSheet(
+            visible = showStoreReviewModal,
+            onDismiss = { showStoreReviewModal = false },
+            onRateNow = {
+                showStoreReviewModal = false
+                openAppStoreForReview(context, strings.reviewStoreUnavailableToast)
             }
         )
     }
@@ -1763,7 +1863,7 @@ fun OverlayPermissionBottomSheet(
                             letterSpacing = 1.sp
                         )
                         Icon(
-                            imageVector = Icons.Default.KeyboardArrowRight,
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = null,
                             tint = Color(0xFF0A0A0A),
                             modifier = Modifier.size(18.dp)
@@ -1795,5 +1895,313 @@ fun OverlayPermissionBottomSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun StoreReviewBottomSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onRateNow: () -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    val strings = LocalAppStrings.current
+    val triggerHaptic = rememberChronosHaptic(LocalHapticEnabled.current)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = tween(280)),
+            exit = fadeOut(animationSpec = tween(240)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (isDark) 0.76f else 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = tween(350, easing = FastOutSlowInEasing)
+            ),
+            exit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(260, easing = FastOutSlowInEasing)
+            ),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            val rateBtnInteraction = remember { MutableInteractionSource() }
+            val isRatePressed by rateBtnInteraction.collectIsPressedAsState()
+            val rateBtnScale by animateFloatAsState(
+                targetValue = if (isRatePressed) 0.98f else 1f,
+                animationSpec = tween(120),
+                label = "rate_btn_scale"
+            )
+
+            val panelBrush = if (isDark) {
+                Brush.verticalGradient(colors = listOf(Color(0xFF1A1C22), Color(0xFF121317)))
+            } else {
+                Brush.verticalGradient(colors = listOf(Color(0xFFFFFFFF), Color(0xFFF4F6FA)))
+            }
+            val panelBorderBrush = if (isDark) {
+                Brush.verticalGradient(colors = listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.02f)))
+            } else {
+                Brush.verticalGradient(colors = listOf(Color.White, Color(0xFFE2E8F0)))
+            }
+            val handleColor = if (isDark) Color(0xFF52525B).copy(alpha = 0.7f) else Color(0xFFCBD5E1)
+            val badgeOuterBrush = if (isDark) {
+                Brush.verticalGradient(colors = listOf(Color(0xFF2A2D36), Color(0xFF15171D)))
+            } else {
+                Brush.verticalGradient(colors = listOf(Color(0xFFFFFFFF), Color(0xFFF1F5F9)))
+            }
+            val badgeInnerBg = if (isDark) Color(0xFF10221C) else Color(0xFFECFDF5)
+            val titleColor = if (isDark) Color(0xFFF3F4F6) else Color(0xFF0F172A)
+            val descColor = if (isDark) Color(0xFF9CA3AF) else Color(0xFF64748B)
+            val starsBoxBg = if (isDark) Color(0xFF0F1013) else Color(0xFFF1F5F9)
+            val starsBoxBorder = if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFE2E8F0)
+            val emeraldColor = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+            val starGold = if (isDark) Color(0xFFFBBF24) else Color(0xFFF59E0B)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = 32.dp,
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                        spotColor = Color.Black
+                    )
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .background(brush = panelBrush)
+                    .border(
+                        width = 1.dp,
+                        brush = panelBorderBrush,
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .navigationBarsPadding()
+                    .padding(top = 12.dp, bottom = 28.dp, start = 24.dp, end = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(handleColor)
+                        .clickable(onClick = onDismiss)
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .neumorphicRectShadow(
+                            cornerRadius = 16.dp,
+                            shadowColor = if (isDark) Color.Black.copy(alpha = 0.85f) else Color(0xFF059669).copy(alpha = 0.22f),
+                            highlightColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White,
+                            offsetY = 8.dp,
+                            blurRadius = 20.dp
+                        )
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(brush = badgeOuterBrush)
+                        .border(
+                            width = 1.dp,
+                            color = emeraldColor.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .padding(2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(badgeInnerBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = starGold,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = strings.reviewModalTitle,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    color = titleColor,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = strings.reviewModalDescription,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = descColor,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(starsBoxBg)
+                        .border(width = 1.dp, color = starsBoxBorder, shape = RoundedCornerShape(12.dp))
+                        .padding(vertical = 12.dp, horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(5) { idx ->
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = starGold,
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .size(24.dp)
+                        )
+                        if (idx == 4) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "5.0",
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = emeraldColor
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .scale(rateBtnScale)
+                        .neumorphicRectShadow(
+                            cornerRadius = 12.dp,
+                            shadowColor = Color(0xFF10B981).copy(alpha = 0.35f),
+                            highlightColor = Color.White.copy(alpha = 0.15f),
+                            offsetY = 4.dp,
+                            blurRadius = 16.dp
+                        )
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFF059669),
+                                    Color(0xFF34D399),
+                                    Color(0xFF10B981)
+                                )
+                            )
+                        )
+                        .clickable(
+                            interactionSource = rateBtnInteraction,
+                            indication = null,
+                            onClick = {
+                                triggerHaptic(HapticCue.SUBTLE_TAP)
+                                onRateNow()
+                            }
+                        )
+                        .padding(vertical = 14.dp, horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = strings.reviewModalActionBtn,
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = Color(0xFF04140E),
+                            letterSpacing = 1.sp
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = Color(0xFF04140E),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            triggerHaptic(HapticCue.SUBTLE_TAP)
+                            onDismiss()
+                        }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = strings.reviewModalLaterBtn,
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        color = descColor
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun openAppStoreForReview(context: Context, unavailableToast: String) {
+    val storePackageId = context.packageName.removeSuffix(".debug")
+    val marketUri = Uri.parse("market://details?id=$storePackageId")
+    val webUri = Uri.parse("https://play.google.com/store/apps/details?id=$storePackageId")
+
+    val playStoreIntent = Intent(Intent.ACTION_VIEW, marketUri).apply {
+        setPackage("com.android.vending")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(playStoreIntent) }.isSuccess) {
+        return
+    }
+
+    val genericMarketIntent = Intent(Intent.ACTION_VIEW, marketUri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(genericMarketIntent) }.isSuccess) {
+        return
+    }
+
+    val webIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(webIntent) }.isFailure) {
+        Toast.makeText(context, unavailableToast, Toast.LENGTH_SHORT).show()
     }
 }

@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">悬浮时钟</string>
+    <string name="tile_label">悬浮时钟</string>
+    <string name="widget_label_compact">悬浮时钟 · 迷你 (2×1)</string>
+    <string name="widget_label_standard">悬浮时钟 · 标准 (3×2)</string>
+    <string name="widget_label_large">悬浮时钟 · 宽屏 (4×2)</string>
+    <string name="widget_description_compact">小巧拟物桌面时钟，支持一键对时与呼出悬浮窗</string>
+    <string name="widget_description_standard">拟物钛金属桌面时钟，同步时区、主题与一键对时</string>
+    <string name="widget_description_large">宽屏精密桌面时钟，含日期、时区、一键对时与悬浮窗按钮</string>
+</resources>

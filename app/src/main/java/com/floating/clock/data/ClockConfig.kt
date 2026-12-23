@@ -16,6 +16,7 @@ data class ClockConfig(
     val showDate: Boolean = true,
     val showWeekday: Boolean = true,
     val showCentiseconds: Boolean = true,
+    val showWidgetCentiseconds: Boolean = true,
     val isHapticEnabled: Boolean = true,
     val isLocked: Boolean = false,
     val isNtpSyncEnabled: Boolean = true,

@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,9 +43,11 @@ data class NtpSyncState(
  */
 class NtpTimeSyncManager private constructor(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences("floating_clock_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("floating_clock_prefs", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var activeSyncJob: Job? = null
+    private val completionCallbacks = mutableListOf<(Boolean) -> Unit>()
 
     private val _syncState = MutableStateFlow(loadInitialState())
     val syncState: StateFlow<NtpSyncState> = _syncState.asStateFlow()
@@ -148,7 +151,12 @@ class NtpTimeSyncManager private constructor(context: Context) {
         }
     }
 
-    fun syncIfNeeded(force: Boolean = false) {
+    fun syncIfNeeded(force: Boolean = false, onSyncCompleted: ((Boolean) -> Unit)? = null) {
+        if (onSyncCompleted != null) {
+            synchronized(completionCallbacks) {
+                completionCallbacks.add(onSyncCompleted)
+            }
+        }
         val current = _syncState.value
         if (current.status == NtpSyncStatus.SYNCING && activeSyncJob?.isActive == true) {
             return
@@ -158,11 +166,25 @@ class NtpTimeSyncManager private constructor(context: Context) {
             current.syncedElapsedAtSync > 0L &&
             (now - current.lastSyncWallMs) in 0L..AUTO_RESYNC_INTERVAL_MS
         if (!force && recentlySynced) {
+            dispatchCompletionCallbacks(true)
             return
         }
 
         activeSyncJob = scope.launch {
-            performSync()
+            performSync(minSyncingDisplayMs = if (force) 1100L else 0L)
+        }
+    }
+
+    private fun dispatchCompletionCallbacks(success: Boolean) {
+        val pending = synchronized(completionCallbacks) {
+            if (completionCallbacks.isEmpty()) {
+                emptyList()
+            } else {
+                completionCallbacks.toList().also { completionCallbacks.clear() }
+            }
+        }
+        pending.forEach { callback ->
+            runCatching { callback(success) }
         }
     }
 
@@ -174,9 +196,11 @@ class NtpTimeSyncManager private constructor(context: Context) {
         val elapsedAtResponse: Long
     )
 
-    private fun performSync() {
+    private suspend fun performSync(minSyncingDisplayMs: Long = 0L) {
+        val syncStartedElapsed = SystemClock.elapsedRealtime()
         val previous = _syncState.value
         _syncState.value = previous.copy(status = NtpSyncStatus.SYNCING, errorMessage = null)
+        com.floating.clock.widget.ChronosWidgetUpdater.refreshAllWidgets(appContext)
 
         var bestOverall: NtpSample? = null
         var lastError: String? = null
@@ -198,6 +222,13 @@ class NtpTimeSyncManager private constructor(context: Context) {
             } catch (e: Exception) {
                 lastError = e.localizedMessage ?: e.javaClass.simpleName
                 Log.w(TAG, "SNTP query failed for $host: $lastError")
+            }
+        }
+
+        if (minSyncingDisplayMs > 0L) {
+            val remaining = minSyncingDisplayMs - (SystemClock.elapsedRealtime() - syncStartedElapsed)
+            if (remaining > 0L) {
+                delay(remaining)
             }
         }
 
@@ -224,6 +255,8 @@ class NtpTimeSyncManager private constructor(context: Context) {
                 hasCachedOffset = true,
                 errorMessage = null
             )
+            dispatchCompletionCallbacks(true)
+            com.floating.clock.widget.ChronosWidgetUpdater.refreshAllWidgets(appContext)
             Log.d(
                 TAG,
                 "NTP synced via ${winner.host}: offset=${winner.offsetMs}ms, rtt=${winner.rttMs}ms, acc=±${accuracy}ms"
@@ -233,6 +266,8 @@ class NtpTimeSyncManager private constructor(context: Context) {
                 status = NtpSyncStatus.ERROR,
                 errorMessage = lastError ?: "Network unreachable"
             )
+            dispatchCompletionCallbacks(false)
+            com.floating.clock.widget.ChronosWidgetUpdater.refreshAllWidgets(appContext)
         }
     }
 

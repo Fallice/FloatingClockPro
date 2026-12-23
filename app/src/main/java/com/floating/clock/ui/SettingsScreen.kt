@@ -11,10 +11,16 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,9 +58,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,9 +73,17 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.floating.clock.NtpSyncState
 import com.floating.clock.NtpSyncStatus
 import com.floating.clock.NtpTimeSyncManager
+import com.floating.clock.R
 import com.floating.clock.data.ClockConfig
 import com.floating.clock.data.ClockRepository
 import com.floating.clock.ui.theme.*
+import com.floating.clock.widget.ChronosWidgetSize
+import com.floating.clock.widget.ChronosWidgetUpdater
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.roundToInt
 
 private fun hasSystemNotificationPermission(context: Context): Boolean {
@@ -126,8 +142,43 @@ fun SettingsScreen(
         currentSubscreen = "main"
     }
 
-    when (currentSubscreen) {
-        "main" -> {
+    val rootBg = if (LocalIsDarkTheme.current) ChronosSurface else ChronosLightSettingsSurface
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(rootBg)
+    ) {
+        AnimatedContent(
+            targetState = currentSubscreen,
+            transitionSpec = {
+                val isForward = targetState != "main"
+                if (isForward) {
+                    ContentTransform(
+                        targetContentEnter = slideInHorizontally(
+                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                        ) { it },
+                        initialContentExit = slideOutHorizontally(
+                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                        ) { -it / 5 },
+                        targetContentZIndex = 1f
+                    )
+                } else {
+                    ContentTransform(
+                        targetContentEnter = slideInHorizontally(
+                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                        ) { -it / 5 },
+                        initialContentExit = slideOutHorizontally(
+                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                        ) { it },
+                        targetContentZIndex = 0f
+                    )
+                }
+            },
+            label = "SettingsSubscreenTransition"
+        ) { subscreen ->
+        when (subscreen) {
+            "main" -> {
             MainSettingsView(
                 masterConfig = masterConfig,
                 selectedThemeMode = selectedThemeMode,
@@ -139,6 +190,7 @@ fun SettingsScreen(
                 onNavigateToTimezone = { currentSubscreen = "timezone" },
                 onNavigateToDisplay = { currentSubscreen = "display" },
                 onNavigateToNotifications = { currentSubscreen = "notifications" },
+                onNavigateToWidgets = { currentSubscreen = "widgets" },
                 onToggleHaptic = { newValue ->
                     if (newValue) {
                         val result = repository.setHapticEnabled(true)
@@ -239,6 +291,22 @@ fun SettingsScreen(
                 onBack = { currentSubscreen = "main" }
             )
         }
+        "widgets" -> {
+            DesktopWidgetSettingsView(
+                config = masterConfig,
+                ntpSyncManager = ntpSyncManager,
+                isHapticEnabled = isHapticEnabled,
+                onToggleWidgetCentiseconds = { show ->
+                    view.performChronosHaptic(if (show) HapticCue.SWITCH_ON else HapticCue.SWITCH_OFF, isHapticEnabled)
+                    val res = repository.setShowWidgetCentiseconds(show)
+                    if (res.isFailure) {
+                        val err = res.exceptionOrNull()?.localizedMessage ?: "Unknown error"
+                        Toast.makeText(context, strings.toastSettingFailed(err), Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onBack = { currentSubscreen = "main" }
+            )
+        }
         "theme" -> {
             ThemeSelectionView(
                 selectedThemeMode = selectedThemeMode,
@@ -291,6 +359,8 @@ fun SettingsScreen(
                 onBack = { currentSubscreen = "main" }
             )
         }
+        }
+        }
     }
 }
 
@@ -306,6 +376,7 @@ fun MainSettingsView(
     onNavigateToTimezone: () -> Unit,
     onNavigateToDisplay: () -> Unit,
     onNavigateToNotifications: () -> Unit,
+    onNavigateToWidgets: () -> Unit,
     onToggleHaptic: (Boolean) -> Unit,
     onBack: () -> Unit
 ) {
@@ -340,15 +411,7 @@ fun MainSettingsView(
     val themeLabel = getThemeDisplayLabel(selectedThemeMode, strings)
     val languageLabel = getLanguageDisplayLabel(selectedLanguageCode, strings)
     val tzLabel = formatTimezoneSummaryLabel(selectedTimezoneMode, strings)
-    val displaySummary = remember(
-        masterConfig.is24HourFormat,
-        masterConfig.isNtpSyncEnabled,
-        masterConfig.transparency
-    ) {
-        val fmt = if (masterConfig.is24HourFormat) "24H" else "12H"
-        val opacityPct = (masterConfig.transparency.coerceIn(0.35f, 1.0f) * 100f).roundToInt()
-        if (masterConfig.isNtpSyncEnabled) "$fmt • NTP • $opacityPct%" else "$fmt • $opacityPct%"
-    }
+    val displaySummary = ""
 
     Scaffold(
         containerColor = pageBg,
@@ -420,7 +483,19 @@ fun MainSettingsView(
                     }
                 )
 
-                // Card 5: Notification Bar Controls (explains purpose & requests permission only when user opts in)
+                // Card 5: Desktop Widgets (3 Sizes matching floating clock style)
+                TactileSettingCard(
+                    iconComposable = { WidgetGridIcon(tint = iconTint) },
+                    title = strings.settingWidgetTitle,
+                    subtitle = strings.settingWidgetSubtitle,
+                    value = strings.widgetSummaryValue,
+                    onClick = {
+                        triggerHaptic(HapticCue.SUBTLE_TAP)
+                        onNavigateToWidgets()
+                    }
+                )
+
+                // Card 6: Notification Bar Controls (explains purpose & requests permission only when user opts in)
                 val notifSummary = if (masterConfig.isNotificationControlsEnabled && hasNotifPermission) {
                     strings.notifStatusEnabled
                 } else {
@@ -437,7 +512,7 @@ fun MainSettingsView(
                     }
                 )
 
-                // Card 6: Haptic Feedback Toggle
+                // Card 7: Haptic Feedback Toggle
                 TactileSettingToggleCard(
                     iconComposable = { HapticIcon(tint = iconTint) },
                     title = strings.settingHapticTitle,
@@ -625,16 +700,18 @@ fun TactileSettingCard(
                         text = title,
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
+                        fontSize = 15.5.sp,
+                        lineHeight = 20.sp,
                         color = titleColor,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = subtitle,
                         fontSize = 12.sp,
+                        lineHeight = 16.sp,
                         color = subtitleColor,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -644,15 +721,20 @@ fun TactileSettingCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = value,
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 14.sp,
-                    color = valueColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (value.isNotEmpty()) {
+                    Text(
+                        text = value,
+                        modifier = Modifier.widthIn(max = 120.dp),
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.5.sp,
+                        lineHeight = 17.sp,
+                        textAlign = TextAlign.End,
+                        color = valueColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
@@ -776,16 +858,18 @@ fun TactileSettingToggleCard(
                         text = title,
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
+                        fontSize = 15.5.sp,
+                        lineHeight = 20.sp,
                         color = titleColor,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = subtitle,
                         fontSize = 12.sp,
+                        lineHeight = 16.sp,
                         color = subtitleColor,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1105,11 +1189,13 @@ fun ThemeSelectionCard(
 
                 Text(
                     text = title,
+                    modifier = Modifier.weight(1f, fill = false),
                     fontFamily = FontFamily.SansSerif,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp,
+                    fontSize = 15.5.sp,
+                    lineHeight = 20.sp,
                     color = titleColor,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -1166,6 +1252,7 @@ fun LanguageSelectionView(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .imePadding()
                 .background(pageBg)
                 .padding(horizontal = 16.dp)
         ) {
@@ -1289,14 +1376,15 @@ fun LanguageSelectionView(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                 Text(
                                     text = displayTitle,
                                     fontFamily = FontFamily.SansSerif,
                                     fontWeight = if (isSelected || option.isSystemDefault) FontWeight.SemiBold else FontWeight.Medium,
                                     fontSize = 15.5.sp,
+                                    lineHeight = 20.sp,
                                     color = titleColor,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 // Only Follow System has a bottom subtitle (matching Stitch Screen 9 & Screen 2)
@@ -1305,8 +1393,9 @@ fun LanguageSelectionView(
                                     Text(
                                         text = strings.languageFollowSystemSubtitle,
                                         fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                         color = subtitleColor,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -1393,6 +1482,7 @@ fun TimezoneSelectionView(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .imePadding()
                 .background(pageBg)
                 .padding(horizontal = 16.dp)
         ) {
@@ -1543,22 +1633,24 @@ fun TimezoneSelectionView(
                                         }
                                     }
 
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                         Text(
                                             text = strings.followSystem,
                                             fontFamily = FontFamily.SansSerif,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 15.5.sp,
+                                            lineHeight = 20.sp,
                                             color = titleColor,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = strings.timezoneFollowSystemSubtitle,
                                             fontSize = 12.sp,
+                                            lineHeight = 16.sp,
                                             color = subtitleColor,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
@@ -1667,8 +1759,9 @@ fun TimezoneSelectionView(
                                         fontFamily = FontFamily.SansSerif,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 15.5.sp,
+                                        lineHeight = 20.sp,
                                         color = titleColor,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -1806,16 +1899,18 @@ fun OverlayDisplayView(
                                 fontFamily = JetBrainsMono,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
                                 color = if (ntpState.status == NtpSyncStatus.SYNCING) accentColor else emeraldColor,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${strings.ntpDetailServer}: $serverStr",
                                 fontFamily = JetBrainsMono,
                                 fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
                                 color = subtitleColor,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -1837,8 +1932,11 @@ fun OverlayDisplayView(
                                 fontFamily = JetBrainsMono,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                textAlign = TextAlign.Center,
                                 color = accentColor,
-                                maxLines = 1
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1935,9 +2033,11 @@ fun OverlayDisplayView(
                                     text = label,
                                     fontFamily = FontFamily.SansSerif,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 13.sp,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 16.sp,
+                                    textAlign = TextAlign.Center,
                                     color = if (isSelected) accentColor else subtitleColor,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -2148,16 +2248,18 @@ fun NotificationSettingsView(
                                 fontFamily = FontFamily.SansSerif,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
+                                lineHeight = 18.sp,
                                 color = titleColor,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "$tzPill • $syncPreview",
                                 fontFamily = JetBrainsMono,
                                 fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
                                 color = emeraldColor,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -2179,7 +2281,7 @@ fun NotificationSettingsView(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(wellBg)
                                     .border(1.dp, wellBorder, RoundedCornerShape(8.dp))
-                                    .padding(vertical = 7.dp),
+                                    .padding(vertical = 7.dp, horizontal = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -2187,8 +2289,10 @@ fun NotificationSettingsView(
                                     fontFamily = FontFamily.SansSerif,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 11.5.sp,
+                                    lineHeight = 14.sp,
+                                    textAlign = TextAlign.Center,
                                     color = titleColor,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -2334,6 +2438,562 @@ fun NotificationSettingsView(
                             color = subtitleColor
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DesktopWidgetSettingsView(
+    config: ClockConfig,
+    ntpSyncManager: NtpTimeSyncManager,
+    isHapticEnabled: Boolean,
+    onToggleWidgetCentiseconds: (Boolean) -> Unit,
+    onBack: () -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val ntpState by ntpSyncManager.syncState.collectAsState()
+
+    var selectedSize by remember { mutableStateOf(ChronosWidgetSize.STANDARD) }
+    var pinnedCount by remember { mutableStateOf(ChronosWidgetUpdater.getPinnedWidgetCount(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                pinnedCount = ChronosWidgetUpdater.getPinnedWidgetCount(context)
+                ChronosWidgetUpdater.refreshAllWidgets(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var liveHms by remember { mutableStateOf("12:34:56") }
+    var liveCs by remember { mutableStateOf("00") }
+    var liveAmPm by remember { mutableStateOf("") }
+    var liveDate by remember { mutableStateOf("SUN 12-13") }
+
+    LaunchedEffect(
+        config.timezoneMode,
+        config.timeZoneId,
+        config.is24HourFormat,
+        config.isNtpSyncEnabled,
+        config.showWidgetCentiseconds,
+        selectedSize
+    ) {
+        val effectiveTzId = if (config.timezoneMode == "system") {
+            TimeZone.getDefault().id
+        } else {
+            config.timeZoneId
+        }
+        val tz = TimeZone.getTimeZone(effectiveTzId)
+        val cal = Calendar.getInstance(tz)
+        val dateFmt = SimpleDateFormat("EEE, yyyy-MM-dd", Locale.US).apply { timeZone = tz }
+        val shortDateFmt = SimpleDateFormat("EEE MM-dd", Locale.US).apply { timeZone = tz }
+
+        while (true) {
+            val nowMs = ntpSyncManager.currentTimeMillis(config.isNtpSyncEnabled)
+            cal.timeInMillis = nowMs
+            val h = if (config.is24HourFormat) cal.get(Calendar.HOUR_OF_DAY) else cal.get(Calendar.HOUR).let { if (it == 0) 12 else it }
+            liveHms = String.format(Locale.US, "%02d:%02d:%02d", h, cal.get(Calendar.MINUTE), cal.get(Calendar.SECOND))
+            val cs = ((nowMs % 1000L).let { if (it < 0) it + 1000L else it } / 10L)
+            liveCs = String.format(Locale.US, "%02d", cs)
+            liveAmPm = if (config.is24HourFormat) "" else if (cal.get(Calendar.AM_PM) == Calendar.AM) "AM" else "PM"
+            liveDate = if (selectedSize == ChronosWidgetSize.LARGE) {
+                dateFmt.format(cal.time).uppercase(Locale.US)
+            } else {
+                shortDateFmt.format(cal.time).uppercase(Locale.US)
+            }
+            delay(if (config.showWidgetCentiseconds) 80L else 250L)
+        }
+    }
+
+    val pageBg = if (isDark) ChronosSurface else ChronosLightSettingsSurface
+    val cardBg = if (isDark) ChronosSurfaceContainer else Color.White
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.07f) else Color(0xFFE4E7EE)
+    val wellBg = if (isDark) ChronosSurfaceContainerLowest else Color(0xFFE7E9EF)
+    val wellBorder = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
+    val accentColor = if (isDark) ChronosPrimary else Color(0xFFF97316)
+    val emeraldColor = if (isDark) ChronosEmeraldLaser else Color(0xFF059669)
+    val titleColor = if (isDark) ChronosOnSurface else Color(0xFF1A1B1F)
+    val subtitleColor = if (isDark) ChronosOnSurfaceVariant else Color(0xFF5A5D64)
+
+    val sizeOptions = listOf(
+        ChronosWidgetSize.COMPACT to strings.widgetSizeCompact,
+        ChronosWidgetSize.STANDARD to strings.widgetSizeStandard,
+        ChronosWidgetSize.LARGE to strings.widgetSizeLarge
+    )
+
+    val fullTzPill = formatMainHeaderPillText(config.timezoneMode, config.timeZoneId, config.is24HourFormat)
+    val syncBadgeText = when {
+        !config.isNtpSyncEnabled -> strings.ntpStatusLocal
+        ntpState.status == NtpSyncStatus.SYNCING -> strings.ntpStatusSyncing
+        ntpState.status == NtpSyncStatus.SYNCED || ntpState.hasCachedOffset -> {
+            if (selectedSize == ChronosWidgetSize.LARGE) {
+                "NTP ±${ntpState.accuracyMs}ms (${ntpSyncManager.formatSignedOffset(ntpState.offsetMs)})"
+            } else {
+                "±${ntpState.accuracyMs}ms"
+            }
+        }
+        else -> strings.ntpStatusLocal
+    }
+
+    Scaffold(
+        containerColor = pageBg,
+        topBar = {
+            SettingsTopBar(
+                title = strings.settingWidgetTitle,
+                onBack = onBack
+            )
+        }
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .background(pageBg)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. Widget Size Segmented Selector
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = if (isDark) 8.dp else 4.dp,
+                        shape = RoundedCornerShape(12.dp),
+                        ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.22f)
+                    )
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(cardBg)
+                    .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
+                    .padding(16.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.widgetSizeSelectorTitle,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.5.sp,
+                            color = titleColor
+                        )
+                        Text(
+                            text = strings.widgetActiveCountLabel(pinnedCount),
+                            fontFamily = JetBrainsMono,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = emeraldColor
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(wellBg)
+                            .border(1.dp, wellBorder, RoundedCornerShape(10.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        sizeOptions.forEach { (sizeOption, label) ->
+                            val isSelected = selectedSize == sizeOption
+                            val pillBg = when {
+                                isSelected && isDark -> ChronosSurfaceContainerHigh
+                                isSelected -> Color.White
+                                else -> Color.Transparent
+                            }
+                            val pillBorder = when {
+                                isSelected && isDark -> ChronosPrimaryContainer.copy(alpha = 0.55f)
+                                isSelected -> Color(0xFFF97316).copy(alpha = 0.50f)
+                                else -> Color.Transparent
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(pillBg)
+                                    .border(1.dp, pillBorder, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        view.performChronosHaptic(HapticCue.SELECTION, isHapticEnabled)
+                                        selectedSize = sizeOption
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 14.5.sp,
+                                    textAlign = TextAlign.Center,
+                                    color = if (isSelected) accentColor else subtitleColor,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Live Chronos Style Preview matching the Selected Widget Size
+            val chassisBrush = if (isDark) {
+                Brush.linearGradient(listOf(Color(0xFF2D3340), Color(0xFF1D2028), Color(0xFF101217)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFF4F7FB), Color(0xFFE4E9F1), Color(0xFFD2DBE7)))
+            }
+            val chassisBorder = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF9AA8BC)
+            val screenBrush = if (isDark) {
+                Brush.linearGradient(listOf(Color(0xFF07080B), Color(0xFF0E1014), Color(0xFF15171E)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFD9E0EC), Color(0xFFE3E9F2), Color(0xFFECF1F8)))
+            }
+            val screenBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFB8C4D4)
+            val previewWidthFraction = when (selectedSize) {
+                ChronosWidgetSize.COMPACT -> 0.58f
+                ChronosWidgetSize.STANDARD -> 0.80f
+                ChronosWidgetSize.LARGE -> 1.0f
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(wellBg)
+                    .border(1.dp, wellBorder, RoundedCornerShape(14.dp))
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = strings.widgetPreviewTitle,
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp,
+                        color = subtitleColor,
+                        letterSpacing = 1.4.sp
+                    )
+
+                    // Simulated Chronos Desktop Widget
+                    val chassisCorner = if (selectedSize == ChronosWidgetSize.COMPACT) 14.dp else 18.dp
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(previewWidthFraction)
+                            .shadow(
+                                elevation = if (isDark) 12.dp else 6.dp,
+                                shape = RoundedCornerShape(chassisCorner),
+                                spotColor = if (isDark) Color.Black else Color(0xFF0F172A).copy(alpha = 0.25f)
+                            )
+                            .clip(RoundedCornerShape(chassisCorner))
+                            .background(chassisBrush)
+                            .border(1.dp, chassisBorder, RoundedCornerShape(chassisCorner))
+                            .padding(
+                                start = if (selectedSize == ChronosWidgetSize.COMPACT) 10.dp else 14.dp,
+                                end = if (selectedSize == ChronosWidgetSize.COMPACT) 10.dp else 14.dp,
+                                top = if (selectedSize == ChronosWidgetSize.COMPACT) 8.dp else 11.dp,
+                                bottom = if (selectedSize == ChronosWidgetSize.COMPACT) 10.dp else 12.dp
+                            )
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(
+                                if (selectedSize == ChronosWidgetSize.COMPACT) 5.dp else 7.dp
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF10B981))
+                                    )
+                                    if (selectedSize == ChronosWidgetSize.COMPACT) {
+                                        Text(
+                                            text = syncBadgeText,
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 8.sp,
+                                            color = emeraldColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else {
+                                        val pillShort = if (selectedSize == ChronosWidgetSize.LARGE) {
+                                            fullTzPill
+                                        } else {
+                                            fullTzPill.substringAfter(" / ").ifBlank { fullTzPill }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(Color(0xFF10B981).copy(alpha = 0.12f))
+                                                .border(1.dp, Color(0xFF10B981).copy(alpha = 0.30f), RoundedCornerShape(5.dp))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = pillShort,
+                                                fontFamily = JetBrainsMono,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 8.sp,
+                                                color = emeraldColor,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    // NTP Sync Button matching ic_widget_ntp_sync
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 22.dp, height = 17.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(if (isDark) Color(0xFF232833) else Color(0xFFEEF2F8))
+                                            .border(
+                                                1.dp,
+                                                if (isDark) Color.White.copy(alpha = 0.2f) else Color(0xFFAAB7C9),
+                                                RoundedCornerShape(5.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_widget_ntp_sync),
+                                            contentDescription = null,
+                                            tint = if (isDark) Color(0xFFD1D5DB) else Color(0xFF334155),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
+
+                                    // Quick Floating Clock Button matching ic_widget_float_launch
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 22.dp, height = 17.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(if (isDark) Color(0xFF232833) else Color(0xFFEEF2F8))
+                                            .border(
+                                                1.dp,
+                                                if (isDark) Color.White.copy(alpha = 0.2f) else Color(0xFFAAB7C9),
+                                                RoundedCornerShape(5.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_widget_float_launch),
+                                            contentDescription = null,
+                                            tint = if (isDark) Color(0xFFD1D5DB) else Color(0xFF334155),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Recessed LCD Screen (concentric radius matching real widget)
+                            val screenRadius = when (selectedSize) {
+                                ChronosWidgetSize.COMPACT -> 7.5.dp
+                                ChronosWidgetSize.STANDARD -> 10.5.dp
+                                ChronosWidgetSize.LARGE -> 11.5.dp
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(screenRadius))
+                                    .background(screenBrush)
+                                    .border(1.dp, screenBorder, RoundedCornerShape(screenRadius))
+                                    .padding(
+                                        vertical = when (selectedSize) {
+                                            ChronosWidgetSize.COMPACT -> 8.dp
+                                            ChronosWidgetSize.STANDARD -> 10.dp
+                                            ChronosWidgetSize.LARGE -> 12.dp
+                                        },
+                                        horizontal = 8.dp
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = liveHms,
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = when (selectedSize) {
+                                            ChronosWidgetSize.COMPACT -> 18.sp
+                                            ChronosWidgetSize.STANDARD -> 24.sp
+                                            ChronosWidgetSize.LARGE -> 31.sp
+                                        },
+                                        color = if (isDark) Color.White else Color(0xFF0F172A),
+                                        maxLines = 1
+                                    )
+                                    if (config.showWidgetCentiseconds) {
+                                        Text(
+                                            text = ".",
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = when (selectedSize) {
+                                                ChronosWidgetSize.COMPACT -> 12.sp
+                                                ChronosWidgetSize.STANDARD -> 16.sp
+                                                ChronosWidgetSize.LARGE -> 20.sp
+                                            },
+                                            color = if (isDark) Color(0xFF717682) else Color(0xFF64748B),
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = liveCs,
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = when (selectedSize) {
+                                                ChronosWidgetSize.COMPACT -> 12.sp
+                                                ChronosWidgetSize.STANDARD -> 16.sp
+                                                ChronosWidgetSize.LARGE -> 20.sp
+                                            },
+                                            color = emeraldColor,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    if (liveAmPm.isNotEmpty()) {
+                                        Text(
+                                            text = liveAmPm,
+                                            modifier = Modifier.padding(start = 3.dp),
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = if (selectedSize == ChronosWidgetSize.COMPACT) 9.sp else 11.sp,
+                                            color = emeraldColor
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (selectedSize != ChronosWidgetSize.COMPACT) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = liveDate,
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = 9.sp,
+                                        color = if (isDark) Color(0xFF737986) else Color(0xFF475569)
+                                    )
+                                    Text(
+                                        text = syncBadgeText,
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        color = emeraldColor
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2.5 Optional Desktop Widget Centiseconds (.00) Toggle
+            TactileSettingToggleCard(
+                iconComposable = { DisplayTuneIcon(tint = if (isDark) ChronosOnSurfaceVariant else Color(0xFF5A5D64)) },
+                title = strings.widgetCentisecondsTitle,
+                subtitle = strings.widgetCentisecondsSubtitle,
+                checked = config.showWidgetCentiseconds,
+                onCheckedChange = onToggleWidgetCentiseconds
+            )
+
+            // 3. One-Tap Pin to Home Screen Button
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = if (isDark) 8.dp else 4.dp,
+                        shape = RoundedCornerShape(12.dp),
+                        spotColor = accentColor.copy(alpha = 0.35f)
+                    )
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            if (isDark) listOf(ChronosPrimary, ChronosPrimaryContainer)
+                            else listOf(Color(0xFFF97316), Color(0xFFFB923C))
+                        )
+                    )
+                    .clickable {
+                        view.performChronosHaptic(HapticCue.SWITCH_ON, isHapticEnabled)
+                        val sent = ChronosWidgetUpdater.requestPinWidget(context, selectedSize)
+                        Toast.makeText(
+                            context,
+                            if (sent) strings.widgetPinSentToast else strings.widgetPinUnsupportedToast,
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    .padding(vertical = 14.dp, horizontal = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = strings.widgetPinBtn,
+                    fontFamily = JetBrainsMono,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.5.sp,
+                    color = if (isDark) Color(0xFF0A0A0A) else Color.White,
+                    letterSpacing = 1.sp
+                )
+            }
+
+            // 4. How to Add & Sync Explanation Card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = if (isDark) 6.dp else 3.dp,
+                        shape = RoundedCornerShape(12.dp),
+                        ambientColor = if (isDark) Color.Black else Color.Black.copy(alpha = 0.18f)
+                    )
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(cardBg)
+                    .border(1.dp, cardBorder, RoundedCornerShape(12.dp))
+                    .padding(16.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings.widgetGuideTitle,
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = accentColor,
+                        letterSpacing = 1.sp
+                    )
+                    Text(
+                        text = strings.widgetGuideDesc,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.5.sp,
+                        color = titleColor
+                    )
                 }
             }
         }

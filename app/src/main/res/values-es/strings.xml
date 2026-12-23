@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Reloj Flotante</string>
+    <string name="tile_label">Reloj Flotante</string>
+    <string name="widget_label_compact">Reloj Flotante · Compacto (2×1)</string>
+    <string name="widget_label_standard">Reloj Flotante · Estándar (3×2)</string>
+    <string name="widget_label_large">Reloj Flotante · Grande (4×2)</string>
+    <string name="widget_description_compact">Widget compacto con acceso directo al reloj flotante</string>
+    <string name="widget_description_standard">Widget Chronos sincronizado con tema, zona horaria y NTP</string>
+    <string name="widget_description_large">Widget amplio con fecha, zona horaria y sincronización NTP</string>
+</resources>

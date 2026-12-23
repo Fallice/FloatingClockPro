@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Concentric recessed cutout outer rim (7.5dp matches 13.5dp outer - 6dp bezel) -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="7.5dp" />
+            <gradient
+                android:angle="315"
+                android:centerColor="#FF12151C"
+                android:endColor="#30FFFFFF"
+                android:startColor="#D8000000"
+                android:type="linear" />
+        </shape>
+    </item>
+    <!-- Deep Obsidian Recessed LCD Cavity -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="6.5dp" />
+            <gradient
+                android:angle="315"
+                android:centerColor="#FF0D1016"
+                android:endColor="#FF151A23"
+                android:startColor="#FF06070A"
+                android:type="linear" />
+        </shape>
+    </item>
+    <!-- Soft subtle optical sheen inside LCD -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="6.5dp" />
+            <gradient
+                android:angle="295"
+                android:centerColor="#04FFFFFF"
+                android:endColor="#00FFFFFF"
+                android:startColor="#10FFFFFF"
+                android:type="linear" />
+        </shape>
+    </item>
+</layer-list>

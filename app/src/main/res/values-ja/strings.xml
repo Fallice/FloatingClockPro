@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">フローティング時計</string>
+    <string name="tile_label">フローティング時計</string>
+    <string name="widget_label_compact">フローティング時計 · ミニ (2×1)</string>
+    <string name="widget_label_standard">フローティング時計 · 標準 (3×2)</string>
+    <string name="widget_label_large">フローティング時計 · ワイド (4×2)</string>
+    <string name="widget_description_compact">フロート起動付きコンパクト時計ウィジェット</string>
+    <string name="widget_description_standard">テーマ・タイムゾーン・NTP同期対応ウィジェット</string>
+    <string name="widget_description_large">日付・タイムゾーン・NTP同期対応ワイド時計ウィジェット</string>
+</resources>

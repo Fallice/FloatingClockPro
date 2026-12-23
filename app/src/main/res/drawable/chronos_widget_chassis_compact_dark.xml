@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Compact outer drop shadow (14.5dp proportional to 67dp height) -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="14.5dp" />
+            <solid android:color="#60000000" />
+        </shape>
+    </item>
+    <!-- Compact 135 deg anodized titanium bevel rim -->
+    <item
+        android:bottom="1.5dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp" />
+            <gradient
+                android:angle="315"
+                android:centerColor="#28FFFFFF"
+                android:endColor="#FF07080B"
+                android:startColor="#4CFFFFFF"
+                android:type="linear" />
+        </shape>
+    </item>
+    <!-- Anodized Obsidian Titanium Chassis Body (13.5dp matches 7.5dp inner screen concentrically) -->
+    <item
+        android:bottom="2dp"
+        android:left="2dp"
+        android:right="2dp"
+        android:top="2dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="13.5dp" />
+            <gradient
+                android:angle="315"
+                android:centerColor="#FF1D2028"
+                android:endColor="#FF101217"
+                android:startColor="#FF2D3340"
+                android:type="linear" />
+        </shape>
+    </item>
+    <!-- Smooth full-height optical sheen -->
+    <item
+        android:bottom="2dp"
+        android:left="2dp"
+        android:right="2dp"
+        android:top="2dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="13.5dp" />
+            <gradient
+                android:angle="270"
+                android:centerColor="#00FFFFFF"
+                android:endColor="#38000000"
+                android:startColor="#18FFFFFF"
+                android:type="linear" />
+        </shape>
+    </item>
+</layer-list>

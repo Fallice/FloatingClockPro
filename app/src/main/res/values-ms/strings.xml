@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Jam Terapung</string>
+    <string name="tile_label">Jam Terapung</string>
+    <string name="widget_label_compact">Jam Terapung · Padat (2×1)</string>
+    <string name="widget_label_standard">Jam Terapung · Standard (3×2)</string>
+    <string name="widget_label_large">Jam Terapung · Besar (4×2)</string>
+    <string name="widget_description_compact">Widget jam digital ringkas dengan pintasan apung</string>
+    <string name="widget_description_standard">Widget jam Chronos dengan segerak NTP, tema &amp; zon masa</string>
+    <string name="widget_description_large">Widget jam lebar dengan tarikh, zon masa &amp; segerak NTP</string>
+</resources>

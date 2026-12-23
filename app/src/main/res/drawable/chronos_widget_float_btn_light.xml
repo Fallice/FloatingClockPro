@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Crisp 1dp inset-free porcelain rim (avoids <stroke> anti-alias blur on small buttons) -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="5dp" />
+            <solid android:color="#FFB2BFCE" />
+        </shape>
+    </item>
+    <!-- 1dp inset satin porcelain button body -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="4dp" />
+            <gradient
+                android:angle="315"
+                android:endColor="#FFE6ECF4"
+                android:startColor="#FFF9FBFD"
+                android:type="linear" />
+        </shape>
+    </item>
+</layer-list>

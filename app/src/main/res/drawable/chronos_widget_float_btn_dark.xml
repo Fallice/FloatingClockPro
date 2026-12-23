@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Crisp anodized dark border rim (opaque so launcher dark-mode engines cannot invert) -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="5dp" />
+            <solid android:color="#FF3B4352" />
+        </shape>
+    </item>
+    <!-- 1dp inset brushed obsidian titanium button body -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="4dp" />
+            <gradient
+                android:angle="315"
+                android:endColor="#FF1B1F27"
+                android:startColor="#FF2A303B"
+                android:type="linear" />
+        </shape>
+    </item>
+</layer-list>

@@ -98,6 +98,7 @@ class MultiClockManager(private val context: Context) {
             FloatingClockService.stopService(context)
         }
         ClockTileService.requestTileRefresh(context)
+        com.floating.clock.widget.ChronosWidgetUpdater.refreshAllWidgets(context)
     }
 
     private fun updateClockConfigs(configs: List<ClockConfig>) {
@@ -165,6 +166,7 @@ class MultiClockManager(private val context: Context) {
             FloatingClockService.stopService(context)
         }
         ClockTileService.requestTileRefresh(context)
+        com.floating.clock.widget.ChronosWidgetUpdater.refreshAllWidgets(context)
         Log.d(TAG, "All clocks stopped")
     }
 

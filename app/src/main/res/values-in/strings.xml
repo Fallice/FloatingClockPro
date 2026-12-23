@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Jam Mengambang</string>
+    <string name="tile_label">Jam Mengambang</string>
+    <string name="widget_label_compact">Jam Mengambang · Mini (2×1)</string>
+    <string name="widget_label_standard">Jam Mengambang · Standar (3×2)</string>
+    <string name="widget_label_large">Jam Mengambang · Lebar (4×2)</string>
+    <string name="widget_description_compact">Widget jam digital ringkas dengan pintasan mengambang</string>
+    <string name="widget_description_standard">Widget jam Chronos dengan sinkron NTP, tema &amp; zona waktu</string>
+    <string name="widget_description_large">Widget jam lebar dengan tanggal, zona waktu &amp; sinkron NTP</string>
+</resources>

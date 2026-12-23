@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Horloge Flottante</string>
+    <string name="tile_label">Horloge Flottante</string>
+    <string name="widget_label_compact">Horloge Flottante · Compact (2×1)</string>
+    <string name="widget_label_standard">Horloge Flottante · Standard (3×2)</string>
+    <string name="widget_label_large">Horloge Flottante · Grand (4×2)</string>
+    <string name="widget_description_compact">Widget compact avec raccourci horloge flottante</string>
+    <string name="widget_description_standard">Widget Chronos synchronisé avec thème, fuseau et NTP</string>
+    <string name="widget_description_large">Grand widget avec date, fuseau horaire et synchro NTP</string>
+</resources>

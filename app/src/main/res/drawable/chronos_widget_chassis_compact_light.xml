@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Compact outer drop shadow (14.5dp proportional to 67dp height) -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="14.5dp" />
+            <solid android:color="#2E0F172A" />
+        </shape>
+    </item>
+    <!-- Directional satin metallic bezel rim -->
+    <item
+        android:bottom="1.5dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp" />
+            <gradient
+                android:angle="315"
+                android:centerColor="#FFD1DBE7"
+                android:endColor="#FF9AA8BC"
+                android:startColor="#FFFFFFFF"
+                android:type="linear" />
+        </shape>
+    </item>
+    <!-- Satin Anodized Silver-Ceramic Body (13.5dp concentric with 7.5dp inner screen) -->
+    <item
+        android:bottom="2dp"
+        android:left="2dp"
+        android:right="2dp"
+        android:top="2dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="13.5dp" />
+            <gradient
+                android:angle="315"
+                android:centerColor="#FFE4E9F1"
+                android:endColor="#FFD2DBE7"
+                android:startColor="#FFF4F7FB"
+                android:type="linear" />
+        </shape>
+    </item>
+    <!-- Smooth full-height optical sheen -->
+    <item
+        android:bottom="2dp"
+        android:left="2dp"
+        android:right="2dp"
+        android:top="2dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="13.5dp" />
+            <gradient
+                android:angle="270"
+                android:centerColor="#00FFFFFF"
+                android:endColor="#1A334155"
+                android:startColor="#70FFFFFF"
+                android:type="linear" />
+        </shape>
+    </item>
+</layer-list>

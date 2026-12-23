@@ -463,6 +463,44 @@ fun NotificationBellIcon(
 }
 
 @Composable
+fun WidgetGridIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(22.dp)) {
+        val strokeWidth = size.width * 0.085f
+        val w = size.width
+        val h = size.height
+        val cr = androidx.compose.ui.geometry.CornerRadius(w * 0.08f, w * 0.08f)
+
+        // Wide top card
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.14f, h * 0.14f),
+            size = Size(w * 0.72f, h * 0.30f),
+            cornerRadius = cr,
+            style = Stroke(width = strokeWidth)
+        )
+        // Bottom-left card
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.14f, h * 0.54f),
+            size = Size(w * 0.32f, h * 0.32f),
+            cornerRadius = cr,
+            style = Stroke(width = strokeWidth)
+        )
+        // Bottom-right card
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.54f, h * 0.54f),
+            size = Size(w * 0.32f, h * 0.32f),
+            cornerRadius = cr,
+            style = Stroke(width = strokeWidth)
+        )
+    }
+}
+
+@Composable
 fun SettingsGearIcon(
     tint: Color,
     modifier: Modifier = Modifier

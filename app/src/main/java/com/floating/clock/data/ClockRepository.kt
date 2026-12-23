@@ -2,6 +2,7 @@ package com.floating.clock.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.floating.clock.widget.ChronosWidgetUpdater
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +60,7 @@ class ClockRepository(private val context: Context) {
         val savedHapticEnabled = prefs.getBoolean("pref_haptic_enabled", true)
         val savedIs24HourFormat = prefs.getBoolean("pref_is_24h", true)
         val savedShowCentiseconds = prefs.getBoolean("pref_show_centiseconds", true)
+        val savedWidgetCentiseconds = prefs.getBoolean("pref_widget_show_centiseconds", true)
         val savedOverlayScale = prefs.getFloat("pref_overlay_scale", 1.0f).coerceIn(0.75f, 1.30f)
         val savedTransparency = prefs.getFloat("pref_transparency", 0.95f).coerceIn(0.35f, 1.0f)
         val savedIsLocked = prefs.getBoolean("pref_overlay_locked", false)
@@ -92,6 +94,7 @@ class ClockRepository(private val context: Context) {
                     savedHapticEnabled,
                     savedIs24HourFormat,
                     savedShowCentiseconds,
+                    savedWidgetCentiseconds,
                     savedOverlayScale,
                     savedTransparency,
                     savedIsLocked,
@@ -127,6 +130,7 @@ class ClockRepository(private val context: Context) {
             savedHapticEnabled,
             savedIs24HourFormat,
             savedShowCentiseconds,
+            savedWidgetCentiseconds,
             savedOverlayScale,
             savedTransparency,
             savedIsLocked,
@@ -148,6 +152,7 @@ class ClockRepository(private val context: Context) {
         hapticEnabled: Boolean,
         is24HourFormat: Boolean,
         showCentiseconds: Boolean,
+        showWidgetCentiseconds: Boolean,
         overlayScale: Float,
         transparency: Float,
         isLocked: Boolean,
@@ -166,6 +171,7 @@ class ClockRepository(private val context: Context) {
             isHapticEnabled = hapticEnabled,
             is24HourFormat = is24HourFormat,
             showCentiseconds = showCentiseconds,
+            showWidgetCentiseconds = showWidgetCentiseconds,
             overlayScale = overlayScale.coerceIn(0.75f, 1.30f),
             transparency = transparency.coerceIn(0.35f, 1.0f),
             isLocked = isLocked,
@@ -208,12 +214,15 @@ class ClockRepository(private val context: Context) {
                 .putBoolean("pref_haptic_enabled", config.isHapticEnabled)
                 .putBoolean("pref_is_24h", config.is24HourFormat)
                 .putBoolean("pref_show_centiseconds", config.showCentiseconds)
+                .putBoolean("pref_widget_show_centiseconds", config.showWidgetCentiseconds)
                 .putFloat("pref_overlay_scale", config.overlayScale)
                 .putFloat("pref_transparency", config.transparency)
                 .putBoolean("pref_overlay_locked", config.isLocked)
                 .putBoolean("pref_ntp_sync_enabled", config.isNtpSyncEnabled)
                 .putBoolean("pref_notification_controls_enabled", config.isNotificationControlsEnabled)
                 .commit()
+            ChronosWidgetUpdater.refreshAllWidgets(context)
+            true
         } catch (e: Exception) {
             false
         }
@@ -245,7 +254,7 @@ class ClockRepository(private val context: Context) {
 
     fun setLanguageCode(code: String): Result<Unit> {
         return try {
-            val validCodes = setOf("system", "en", "zh-CN", "zh-TW", "ja", "es", "de", "fr")
+            val validCodes = setOf("system", "en", "zh-CN", "zh-TW", "ja", "es", "de", "fr", "id", "ms")
             if (code !in validCodes) {
                 return Result.failure(IllegalArgumentException("Unsupported language code: $code"))
             }
@@ -316,6 +325,16 @@ class ClockRepository(private val context: Context) {
     fun setShowCentiseconds(show: Boolean): Result<Unit> {
         return try {
             val updated = _masterClock.value.copy(showCentiseconds = show)
+            if (saveMasterConfig(updated)) Result.success(Unit)
+            else Result.failure(IllegalStateException("Storage write failed"))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun setShowWidgetCentiseconds(show: Boolean): Result<Unit> {
+        return try {
+            val updated = _masterClock.value.copy(showWidgetCentiseconds = show)
             if (saveMasterConfig(updated)) Result.success(Unit)
             else Result.failure(IllegalStateException("Storage write failed"))
         } catch (e: Exception) {
@@ -450,5 +469,13 @@ class ClockRepository(private val context: Context) {
     
     fun getActiveConfigs(): List<ClockConfig> {
         return if (_isMasterActive.value) listOf(_masterClock.value) else emptyList()
+    }
+
+    fun hasShownStoreReviewPrompt(): Boolean {
+        return prefs.getBoolean("pref_store_review_prompt_shown", false)
+    }
+
+    fun markStoreReviewPromptShown() {
+        prefs.edit().putBoolean("pref_store_review_prompt_shown", true).apply()
     }
 }

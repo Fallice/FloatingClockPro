@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Schwebende Uhr</string>
+    <string name="tile_label">Schwebende Uhr</string>
+    <string name="widget_label_compact">Schwebende Uhr · Kompakt (2×1)</string>
+    <string name="widget_label_standard">Schwebende Uhr · Standard (3×2)</string>
+    <string name="widget_label_large">Schwebende Uhr · Groß (4×2)</string>
+    <string name="widget_description_compact">Kompaktes Uhr-Widget mit Schnellstart</string>
+    <string name="widget_description_standard">Chronos-Widget mit Theme-, Zeitzonen- &amp; NTP-Sync</string>
+    <string name="widget_description_large">Breites Studio-Widget mit Datum, Zeitzone &amp; NTP-Sync</string>
+</resources>

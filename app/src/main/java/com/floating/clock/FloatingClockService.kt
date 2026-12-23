@@ -28,6 +28,7 @@ class FloatingClockService : Service() {
         const val ACTION_UPDATE_NOTIFICATION = "UPDATE_NOTIFICATION"
         const val ACTION_TOGGLE_LOCK = "TOGGLE_FLOATING_LOCK"
         const val ACTION_SYNC_NTP = "SYNC_NTP_TIME"
+        const val ACTION_TOGGLE_FROM_WIDGET = "TOGGLE_FLOATING_FROM_WIDGET"
         const val ACTION_STOP = "STOP_FLOATING_CLOCK"
 
         fun startService(context: Context) {
@@ -116,6 +117,20 @@ class FloatingClockService : Service() {
                     clockManager.syncNtpNow(force = true)
                     if (clockManager.isAnyClockActive()) {
                         ensureForegroundStarted(clockManager)
+                    }
+                }
+                ACTION_TOGGLE_FROM_WIDGET -> {
+                    ensureForegroundStarted(clockManager)
+                    if (!PermissionHelper.hasOverlayPermission(this)) {
+                        stopForegroundAndSelf()
+                        return START_NOT_STICKY
+                    }
+                    if (clockManager.isAnyClockActive()) {
+                        clockManager.stopAllClocksFromService()
+                        stopForegroundAndSelf()
+                        return START_NOT_STICKY
+                    } else {
+                        clockManager.startClock(clockManager.getRepository().getMasterClock().id)
                     }
                 }
                 ACTION_STOP -> {

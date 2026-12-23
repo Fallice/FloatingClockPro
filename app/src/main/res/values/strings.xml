@@ -1,7 +1,7 @@
 <resources>
     <!-- App Basic Info -->
-    <string name="app_name">精准悬浮时钟</string>
-    <string name="app_description">多时区精准悬浮时钟，支持0.01秒精度显示</string>
+    <string name="app_name">Floating Clock</string>
+    <string name="app_description">Multi-timezone floating clock with 0.01-second precision</string>
     <string name="privacy_policy_url">https://your-website.com/privacy-policy</string>
     
     <!-- Permissions -->
@@ -92,7 +92,13 @@
     <string name="service_channel_description">保持悬浮时钟运行</string>
     <string name="service_notification_title">悬浮时钟</string>
     <string name="service_notification_text">悬浮时钟正在运行</string>
-    <string name="tile_label">悬浮时钟</string>
+    <string name="tile_label">Floating Clock</string>
+    <string name="widget_label_compact">Floating Clock · Compact (2×1)</string>
+    <string name="widget_label_standard">Floating Clock · Standard (3×2)</string>
+    <string name="widget_label_large">Floating Clock · Large (4×2)</string>
+    <string name="widget_description_compact">Compact Chronos digital clock with quick float launch</string>
+    <string name="widget_description_standard">Tactile Chronos clock synced with theme, timezone &amp; NTP</string>
+    <string name="widget_description_large">Wide Chronos studio clock with date, timezone &amp; NTP sync</string>
     
     <!-- Clock Info Display -->
     <string name="clock_info_timezone">🌍 时区: %s</string>

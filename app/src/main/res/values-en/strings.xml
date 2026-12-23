@@ -1,6 +1,6 @@
 <resources>
     <!-- App Basic Info -->
-    <string name="app_name">Floating Clock Pro</string>
+    <string name="app_name">Floating Clock</string>
     <string name="app_description">Multi-timezone floating clock with 0.01-second precision</string>
     <string name="privacy_policy_url">https://your-website.com/privacy-policy</string>
     
@@ -93,6 +93,12 @@
     <string name="service_notification_title">Floating Clock</string>
     <string name="service_notification_text">Floating clock is running</string>
     <string name="tile_label">Floating Clock</string>
+    <string name="widget_label_compact">Floating Clock · Compact (2×1)</string>
+    <string name="widget_label_standard">Floating Clock · Standard (3×2)</string>
+    <string name="widget_label_large">Floating Clock · Large (4×2)</string>
+    <string name="widget_description_compact">Compact Chronos digital clock with quick float launch</string>
+    <string name="widget_description_standard">Tactile Chronos clock synced with theme, timezone &amp; NTP</string>
+    <string name="widget_description_large">Wide Chronos studio clock with date, timezone &amp; NTP sync</string>
     
     <!-- Clock Info Display -->
     <string name="clock_info_timezone">🌍 Timezone: %s</string>
