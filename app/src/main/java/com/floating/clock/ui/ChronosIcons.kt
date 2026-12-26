@@ -2,9 +2,12 @@ package com.floating.clock.ui
 
 import android.graphics.BlurMaskFilter
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -24,7 +27,10 @@ fun PowerIcon(
     tint: Color,
     modifier: Modifier = Modifier,
     isGlowing: Boolean = false,
-    glowAlpha: Float = 1f
+    glowAlpha: Float = 1f,
+    outerGlowColor: Color = Color(0xFF00F2FE),
+    innerGlowColor: Color = Color(0xFF10B981),
+    coreGlowColor: Color = Color(0xFFE6FFF5)
 ) {
     Canvas(modifier = modifier.size(44.dp)) {
         val strokeWidth = size.width * 0.092f
@@ -42,59 +48,64 @@ fun PowerIcon(
                     size.height - padding
                 )
 
-                // 1. Layer 1: Outer Cyan Laser Dispersion (drop-shadow: 0 0 16px rgba(0, 242, 254, 0.55))
-                val cyanPaint = android.graphics.Paint().apply {
+                // 1. Layer 1: Outer Laser Dispersion
+                val outerPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     style = android.graphics.Paint.Style.STROKE
                     this.strokeWidth = strokeWidth * 2.8f
                     strokeCap = android.graphics.Paint.Cap.ROUND
                     color = android.graphics.Color.argb(
                         (0.55f * glowAlpha * 255).toInt().coerceIn(0, 255),
-                        0,
-                        242,
-                        254
+                        (outerGlowColor.red * 255).toInt(),
+                        (outerGlowColor.green * 255).toInt(),
+                        (outerGlowColor.blue * 255).toInt()
                     )
                     maskFilter = BlurMaskFilter(16.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
                 }
-                native.drawArc(arcRect, -60f, 300f, false, cyanPaint)
+                native.drawArc(arcRect, -60f, 300f, false, outerPaint)
                 native.drawLine(
                     size.width / 2f,
                     padding * 0.35f,
                     size.width / 2f,
                     size.height * 0.48f,
-                    cyanPaint
+                    outerPaint
                 )
 
-                // 2. Layer 2: Emerald High-Energy Neon Bloom (drop-shadow: 0 0 8px rgba(16, 185, 129, 0.95))
-                val emeraldPaint = android.graphics.Paint().apply {
+                // 2. Layer 2: Inner High-Energy Neon Bloom
+                val innerPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     style = android.graphics.Paint.Style.STROKE
                     this.strokeWidth = strokeWidth * 1.8f
                     strokeCap = android.graphics.Paint.Cap.ROUND
                     color = android.graphics.Color.argb(
                         (0.95f * glowAlpha * 255).toInt().coerceIn(0, 255),
-                        16,
-                        185,
-                        129
+                        (innerGlowColor.red * 255).toInt(),
+                        (innerGlowColor.green * 255).toInt(),
+                        (innerGlowColor.blue * 255).toInt()
                     )
                     maskFilter = BlurMaskFilter(8.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
                 }
-                native.drawArc(arcRect, -60f, 300f, false, emeraldPaint)
+                native.drawArc(arcRect, -60f, 300f, false, innerPaint)
                 native.drawLine(
                     size.width / 2f,
                     padding * 0.35f,
                     size.width / 2f,
                     size.height * 0.48f,
-                    emeraldPaint
+                    innerPaint
                 )
 
-                // 3. Layer 3: Blazing Ultra-Mint Laser Core
+                // 3. Layer 3: Blazing Laser Core
                 val corePaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     style = android.graphics.Paint.Style.STROKE
                     this.strokeWidth = strokeWidth * 1.05f
                     strokeCap = android.graphics.Paint.Cap.ROUND
-                    color = android.graphics.Color.argb(255, 230, 255, 245)
+                    color = android.graphics.Color.argb(
+                        255,
+                        (coreGlowColor.red * 255).toInt(),
+                        (coreGlowColor.green * 255).toInt(),
+                        (coreGlowColor.blue * 255).toInt()
+                    )
                 }
                 native.drawArc(arcRect, -60f, 300f, false, corePaint)
                 native.drawLine(
@@ -683,6 +694,64 @@ fun DisplayMonitorIcon(
             native.drawLine(8f, 21f, 16f, 21f, paint)
             native.drawLine(12f, 17f, 12f, 21f, paint)
             native.restore()
+        }
+    }
+}
+
+/**
+ * Monochrome rounded-square video-frame play icon matching the Watch 1 Video button design.
+ */
+@Composable
+fun VideoTrialBadgeIcon(
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val frameBg = if (isDark) Color(0xFF23252C) else Color(0xFFEEF2F6)
+    val frameBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFD5DCE6)
+    val strokeColor = if (isDark) Color(0xFFD4D4D8) else Color(0xFF334155)
+    androidx.compose.foundation.layout.Box(
+        modifier = modifier
+            .size(38.dp)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+            .background(frameBg)
+            .border(1.dp, frameBorder, androidx.compose.foundation.shape.RoundedCornerShape(10.dp)),
+        contentAlignment = androidx.compose.ui.Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(20.dp)) {
+            val scaleX = size.width / 24f
+            val scaleY = size.height / 24f
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                native.save()
+                native.scale(scaleX, scaleY)
+                val strokePaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 2f
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    strokeJoin = android.graphics.Paint.Join.ROUND
+                    color = android.graphics.Color.argb(
+                        (strokeColor.alpha * 255).toInt(),
+                        (strokeColor.red * 255).toInt(),
+                        (strokeColor.green * 255).toInt(),
+                        (strokeColor.blue * 255).toInt()
+                    )
+                }
+                val fillPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    style = android.graphics.Paint.Style.FILL
+                    color = strokePaint.color
+                }
+                native.drawRoundRect(android.graphics.RectF(3f, 5f, 21f, 19f), 3.5f, 3.5f, strokePaint)
+                val tri = android.graphics.Path().apply {
+                    moveTo(10.2f, 9.2f)
+                    lineTo(15.6f, 12f)
+                    lineTo(10.2f, 14.8f)
+                    close()
+                }
+                native.drawPath(tri, fillPaint)
+                native.restore()
+            }
         }
     }
 }

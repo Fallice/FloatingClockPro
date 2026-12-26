@@ -120,8 +120,8 @@ class MultiClockManager(private val context: Context) {
                 context = context,
                 config = config,
                 ntpSyncManager = ntpSyncManager,
-                onPositionChanged = { newX, newY ->
-                    repository.updateClockPosition(config.id, newX, newY)
+                onPositionChanged = { newX, newY, isLandscape ->
+                    repository.updateClockPosition(config.id, newX, newY, isLandscape)
                 },
                 onCloseCallback = {
                     // 悬浮时钟被关闭时的回调

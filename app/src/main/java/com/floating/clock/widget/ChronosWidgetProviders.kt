@@ -22,10 +22,12 @@ import com.floating.clock.PermissionHelper
 import com.floating.clock.R
 import com.floating.clock.data.ClockConfig
 import com.floating.clock.data.ClockRepository
+import com.floating.clock.data.ClockSkin
 import com.floating.clock.ui.theme.formatMainHeaderPillText
 import com.floating.clock.ui.theme.getAppStrings
+import com.floating.clock.ui.theme.hasEffectiveProAccess
 import com.floating.clock.ui.theme.isSystemDarkMode
-import com.floating.clock.ui.theme.resolveIsDarkTheme
+import com.floating.clock.ui.theme.resolveEffectiveClockSkin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -232,7 +234,9 @@ object ChronosWidgetUpdater {
         val ntpManager = ntpManagerOverride ?: NtpTimeSyncManager.getInstance(appCtx)
         val isFloatingActive = floatingActiveOverride ?: repo.activeClocks.value.isNotEmpty()
         val strings = getAppStrings(config.languageCode)
-        val isDark = resolveIsDarkTheme(config.themeMode, isSystemDarkMode(appCtx))
+        val effectiveSkin = resolveEffectiveClockSkin(config, isSystemDarkMode(appCtx), hasEffectiveProAccess(appCtx))
+        val isDark = effectiveSkin.isDark
+        val isRacing = effectiveSkin == ClockSkin.RACING_CRIMSON
         val ntpState = ntpManager.syncState.value
 
         val effectiveTzId = if (config.timezoneMode == "system") {
@@ -255,24 +259,57 @@ object ChronosWidgetUpdater {
 
         // Outer skeuomorphic chassis (compact-specific 13.5dp corners vs standard/large 18dp corners)
         val chassisDrawableRes = when {
+            size == ChronosWidgetSize.COMPACT && isRacing -> R.drawable.chronos_widget_chassis_compact_racing
             size == ChronosWidgetSize.COMPACT && isDark -> R.drawable.chronos_widget_chassis_compact_dark
             size == ChronosWidgetSize.COMPACT -> R.drawable.chronos_widget_chassis_compact_light
+            isRacing -> R.drawable.chronos_widget_chassis_racing
             isDark -> R.drawable.chronos_widget_chassis_dark
             else -> R.drawable.chronos_widget_chassis_light
         }
         views.setInt(R.id.widget_chassis, "setBackgroundResource", chassisDrawableRes)
         val screenDrawableRes = when {
+            size == ChronosWidgetSize.COMPACT && isRacing -> R.drawable.chronos_widget_screen_compact_racing
             size == ChronosWidgetSize.COMPACT && isDark -> R.drawable.chronos_widget_screen_compact_dark
             size == ChronosWidgetSize.COMPACT -> R.drawable.chronos_widget_screen_compact_light
+            isRacing -> R.drawable.chronos_widget_screen_racing
             isDark -> R.drawable.chronos_widget_screen_dark
             else -> R.drawable.chronos_widget_screen_light
         }
         views.setInt(R.id.widget_screen, "setBackgroundResource", screenDrawableRes)
 
-        val timeColor = if (isDark) Color.WHITE else Color.parseColor("#0F172A")
-        val accentEmerald = if (isDark) Color.parseColor("#34D399") else Color.parseColor("#059669")
-        val mutedTextColor = if (isDark) Color.parseColor("#737986") else Color.parseColor("#475569")
-        val dotSeparatorColor = if (isDark) Color.parseColor("#717682") else Color.parseColor("#64748B")
+        val timeColor = if (isDark || isRacing) Color.WHITE else Color.parseColor("#0F172A")
+        val accentEmerald = when {
+            isRacing -> Color.parseColor("#EF4444")
+            isDark -> Color.parseColor("#34D399")
+            else -> Color.parseColor("#059669")
+        }
+        val pillTextColor = when {
+            isRacing -> Color.parseColor("#B91C1C")
+            isDark -> Color.parseColor("#34D399")
+            else -> Color.parseColor("#059669")
+        }
+        val telemetryAccentColor = when {
+            isRacing -> Color.parseColor("#DC2626")
+            isDark -> Color.parseColor("#34D399")
+            else -> Color.parseColor("#059669")
+        }
+        val mutedTextColor = when {
+            isRacing -> Color.parseColor("#4B5563")
+            isDark -> Color.parseColor("#737986")
+            else -> Color.parseColor("#475569")
+        }
+        val dotSeparatorColor = if (isDark || isRacing) Color.parseColor("#717682") else Color.parseColor("#64748B")
+        views.setImageViewResource(
+            R.id.widget_status_dot,
+            if (isRacing) R.drawable.chronos_widget_dot_crimson else R.drawable.chronos_widget_dot_emerald
+        )
+        if (size != ChronosWidgetSize.COMPACT) {
+            views.setInt(
+                R.id.widget_tz_pill,
+                "setBackgroundResource",
+                if (isRacing) R.drawable.chronos_widget_pill_crimson else R.drawable.chronos_widget_pill_emerald
+            )
+        }
 
         val isSyncing = config.isNtpSyncEnabled && ntpState.status == NtpSyncStatus.SYNCING
         val isCalibratedBanner = config.isNtpSyncEnabled &&
@@ -284,9 +321,10 @@ object ChronosWidgetUpdater {
         views.setImageViewResource(
             R.id.widget_sync_bg,
             when {
+                isSyncing && isRacing -> R.drawable.chronos_widget_float_btn_active_racing
                 isSyncing -> R.drawable.chronos_widget_float_btn_active
-                isDark -> R.drawable.chronos_widget_float_btn_dark
-                else -> R.drawable.chronos_widget_float_btn_light
+                isRacing || !isDark -> R.drawable.chronos_widget_float_btn_light
+                else -> R.drawable.chronos_widget_float_btn_dark
             }
         )
         views.setInt(
@@ -294,6 +332,7 @@ object ChronosWidgetUpdater {
             "setColorFilter",
             when {
                 isSyncing -> accentEmerald
+                isRacing -> Color.parseColor("#374151")
                 isDark -> Color.parseColor("#E5E7EB")
                 else -> Color.parseColor("#1E293B")
             }
@@ -314,9 +353,10 @@ object ChronosWidgetUpdater {
         views.setImageViewResource(
             R.id.widget_float_bg,
             when {
+                isFloatingActive && isRacing -> R.drawable.chronos_widget_float_btn_active_racing
                 isFloatingActive -> R.drawable.chronos_widget_float_btn_active
-                isDark -> R.drawable.chronos_widget_float_btn_dark
-                else -> R.drawable.chronos_widget_float_btn_light
+                isRacing || !isDark -> R.drawable.chronos_widget_float_btn_light
+                else -> R.drawable.chronos_widget_float_btn_dark
             }
         )
         views.setInt(
@@ -324,6 +364,7 @@ object ChronosWidgetUpdater {
             "setColorFilter",
             when {
                 isFloatingActive -> accentEmerald
+                isRacing -> Color.parseColor("#374151")
                 isDark -> Color.parseColor("#E5E7EB")
                 else -> Color.parseColor("#1E293B")
             }
@@ -411,9 +452,9 @@ object ChronosWidgetUpdater {
         }
         val syncColor = when {
             isSyncing -> Color.parseColor("#F59E0B")
-            isCalibratedBanner -> accentEmerald
+            isCalibratedBanner -> telemetryAccentColor
             config.isNtpSyncEnabled &&
-                (ntpState.status == NtpSyncStatus.SYNCED || ntpState.hasCachedOffset) -> accentEmerald
+                (ntpState.status == NtpSyncStatus.SYNCED || ntpState.hasCachedOffset) -> telemetryAccentColor
             else -> mutedTextColor
         }
         views.setTextViewText(R.id.widget_sync_text, syncText)
@@ -428,7 +469,7 @@ object ChronosWidgetUpdater {
                 fullPill.substringAfter(" / ").ifBlank { fullPill }
             }
             views.setTextViewText(R.id.widget_tz_pill, pillLabel)
-            views.setTextColor(R.id.widget_tz_pill, accentEmerald)
+            views.setTextColor(R.id.widget_tz_pill, pillTextColor)
 
             views.setString(R.id.widget_date_text, "setTimeZone", effectiveTzId)
             views.setTextColor(R.id.widget_date_text, mutedTextColor)

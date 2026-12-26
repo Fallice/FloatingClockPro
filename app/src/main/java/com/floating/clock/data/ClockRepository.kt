@@ -55,15 +55,22 @@ class ClockRepository(private val context: Context) {
     
     private fun loadConfigs() {
         val savedTheme = prefs.getString("pref_theme_mode", "system") ?: "system"
+        val savedDarkSkin = prefs.getString("pref_dark_skin_id", ClockSkin.OBSIDIAN_DARK.id) ?: ClockSkin.OBSIDIAN_DARK.id
+        val savedLightSkin = prefs.getString("pref_light_skin_id", ClockSkin.PORCELAIN_LIGHT.id) ?: ClockSkin.PORCELAIN_LIGHT.id
+        val defaultManual = if (savedTheme == "light") savedLightSkin else savedDarkSkin
+        val savedManualSkin = prefs.getString("pref_manual_skin_id", defaultManual) ?: defaultManual
         val savedLanguage = prefs.getString("pref_language_code", "system") ?: "system"
         val savedTimezoneMode = prefs.getString("pref_timezone_mode", "system") ?: "system"
         val savedHapticEnabled = prefs.getBoolean("pref_haptic_enabled", true)
         val savedIs24HourFormat = prefs.getBoolean("pref_is_24h", true)
         val savedShowCentiseconds = prefs.getBoolean("pref_show_centiseconds", true)
         val savedWidgetCentiseconds = prefs.getBoolean("pref_widget_show_centiseconds", true)
+        val savedStandbyCentiseconds = prefs.getBoolean("pref_standby_show_centiseconds", true)
+        val savedStandbyLayoutStyle = prefs.getString("pref_standby_layout_style", "classic") ?: "classic"
         val savedOverlayScale = prefs.getFloat("pref_overlay_scale", 1.0f).coerceIn(0.75f, 1.30f)
         val savedTransparency = prefs.getFloat("pref_transparency", 0.95f).coerceIn(0.35f, 1.0f)
         val savedIsLocked = prefs.getBoolean("pref_overlay_locked", false)
+        val savedSnapToEdge = prefs.getBoolean("pref_snap_to_edge", false)
         val savedNtpSyncEnabled = prefs.getBoolean("pref_ntp_sync_enabled", true)
         val savedNotifControlsEnabled = prefs.getBoolean("pref_notification_controls_enabled", false)
 
@@ -88,6 +95,9 @@ class ClockRepository(private val context: Context) {
                 val normalized = normalizeConfig(
                     rawConfig,
                     savedTheme,
+                    savedDarkSkin,
+                    savedLightSkin,
+                    savedManualSkin,
                     savedLanguage,
                     savedTimezoneMode,
                     effectiveTzId,
@@ -98,6 +108,7 @@ class ClockRepository(private val context: Context) {
                     savedOverlayScale,
                     savedTransparency,
                     savedIsLocked,
+                    savedSnapToEdge,
                     savedNtpSyncEnabled,
                     savedNotifControlsEnabled
                 )
@@ -124,6 +135,9 @@ class ClockRepository(private val context: Context) {
         val primaryConfig = normalizeConfig(
             configs.firstOrNull() ?: ClockConfig(),
             savedTheme,
+            savedDarkSkin,
+            savedLightSkin,
+            savedManualSkin,
             savedLanguage,
             savedTimezoneMode,
             effectiveTzId,
@@ -134,6 +148,7 @@ class ClockRepository(private val context: Context) {
             savedOverlayScale,
             savedTransparency,
             savedIsLocked,
+            savedSnapToEdge,
             savedNtpSyncEnabled,
             savedNotifControlsEnabled
         )
@@ -146,6 +161,9 @@ class ClockRepository(private val context: Context) {
     private fun normalizeConfig(
         raw: ClockConfig,
         theme: String,
+        darkSkinId: String,
+        lightSkinId: String,
+        manualSkinId: String,
         language: String,
         tzMode: String,
         effectiveTzId: String,
@@ -156,6 +174,7 @@ class ClockRepository(private val context: Context) {
         overlayScale: Float,
         transparency: Float,
         isLocked: Boolean,
+        isSnapToEdgeEnabled: Boolean,
         ntpSyncEnabled: Boolean,
         notifControlsEnabled: Boolean
     ): ClockConfig {
@@ -167,6 +186,9 @@ class ClockRepository(private val context: Context) {
             timeZoneId = effectiveTzId,
             timezoneMode = tzMode,
             themeMode = theme,
+            darkSkinId = ClockSkin.fromId(darkSkinId).takeIf { it.isDark }?.id ?: ClockSkin.OBSIDIAN_DARK.id,
+            lightSkinId = ClockSkin.fromId(lightSkinId).takeIf { !it.isDark }?.id ?: ClockSkin.PORCELAIN_LIGHT.id,
+            manualSkinId = ClockSkin.fromId(manualSkinId).id,
             languageCode = language,
             isHapticEnabled = hapticEnabled,
             is24HourFormat = is24HourFormat,
@@ -175,6 +197,7 @@ class ClockRepository(private val context: Context) {
             overlayScale = overlayScale.coerceIn(0.75f, 1.30f),
             transparency = transparency.coerceIn(0.35f, 1.0f),
             isLocked = isLocked,
+            isSnapToEdgeEnabled = isSnapToEdgeEnabled,
             isNtpSyncEnabled = ntpSyncEnabled,
             isNotificationControlsEnabled = notifControlsEnabled
         )
@@ -209,15 +232,21 @@ class ClockRepository(private val context: Context) {
                 .putString("master_clock_config", masterJson)
                 .putString("clock_configs", gson.toJson(listOf(config)))
                 .putString("pref_theme_mode", config.themeMode)
+                .putString("pref_dark_skin_id", config.darkSkinId)
+                .putString("pref_light_skin_id", config.lightSkinId)
+                .putString("pref_manual_skin_id", config.manualSkinId)
                 .putString("pref_language_code", config.languageCode)
                 .putString("pref_timezone_mode", config.timezoneMode)
                 .putBoolean("pref_haptic_enabled", config.isHapticEnabled)
                 .putBoolean("pref_is_24h", config.is24HourFormat)
                 .putBoolean("pref_show_centiseconds", config.showCentiseconds)
                 .putBoolean("pref_widget_show_centiseconds", config.showWidgetCentiseconds)
+                .putBoolean("pref_standby_show_centiseconds", config.showStandbyCentiseconds)
+                .putString("pref_standby_layout_style", config.standbyLayoutStyle)
                 .putFloat("pref_overlay_scale", config.overlayScale)
                 .putFloat("pref_transparency", config.transparency)
                 .putBoolean("pref_overlay_locked", config.isLocked)
+                .putBoolean("pref_snap_to_edge", config.isSnapToEdgeEnabled)
                 .putBoolean("pref_ntp_sync_enabled", config.isNtpSyncEnabled)
                 .putBoolean("pref_notification_controls_enabled", config.isNotificationControlsEnabled)
                 .commit()
@@ -226,6 +255,78 @@ class ClockRepository(private val context: Context) {
         } catch (e: Exception) {
             false
         }
+    }
+
+    fun setFollowSystemTheme(followSystem: Boolean): Result<Unit> {
+        return try {
+            val current = _masterClock.value
+            val currentManual = ClockSkin.fromId(current.manualSkinId)
+            val newThemeMode = if (followSystem) "system" else if (currentManual.isDark) "dark" else "light"
+            val updated = current.copy(themeMode = newThemeMode)
+            val saved = saveMasterConfig(updated)
+            if (!saved) {
+                Result.failure(IllegalStateException("Storage write failed"))
+            } else {
+                _themeMode.value = newThemeMode
+                Result.success(Unit)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun selectSkin(skin: ClockSkin): Result<Unit> {
+        return try {
+            val current = _masterClock.value
+            val isFollowSystem = current.themeMode == "system"
+            val updated = if (isFollowSystem) {
+                if (skin.isDark) {
+                    current.copy(darkSkinId = skin.id)
+                } else {
+                    current.copy(lightSkinId = skin.id)
+                }
+            } else {
+                val clockTheme = if (skin.isDark) ClockTheme.DARK else ClockTheme.LIGHT
+                val mode = if (skin.isDark) "dark" else "light"
+                ClockPresets.applyTheme(current, clockTheme).copy(
+                    themeMode = mode,
+                    manualSkinId = skin.id,
+                    darkSkinId = if (skin.isDark) skin.id else current.darkSkinId,
+                    lightSkinId = if (!skin.isDark) skin.id else current.lightSkinId
+                )
+            }
+            val saved = saveMasterConfig(updated)
+            if (!saved) {
+                Result.failure(IllegalStateException("Storage write failed"))
+            } else {
+                _themeMode.value = updated.themeMode
+                Result.success(Unit)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * When PRO entitlement is revoked or the 24h trial expires, automatically reset
+     * any persisted PRO skin selection back to the corresponding default free skin.
+     */
+    fun resetProSkinIfRevoked(hasEffectivePro: Boolean) {
+        if (hasEffectivePro) return
+        val current = _masterClock.value
+        val darkPro = ClockSkin.fromId(current.darkSkinId).isPro
+        val lightPro = ClockSkin.fromId(current.lightSkinId).isPro
+        val manualSkin = ClockSkin.fromId(current.manualSkinId)
+        val manualPro = manualSkin.isPro
+        if (!darkPro && !lightPro && !manualPro) return
+
+        val fallbackManual = if (manualSkin.isDark) ClockSkin.OBSIDIAN_DARK.id else ClockSkin.PORCELAIN_LIGHT.id
+        val updated = current.copy(
+            darkSkinId = if (darkPro) ClockSkin.OBSIDIAN_DARK.id else current.darkSkinId,
+            lightSkinId = if (lightPro) ClockSkin.PORCELAIN_LIGHT.id else current.lightSkinId,
+            manualSkinId = if (manualPro) fallbackManual else current.manualSkinId
+        )
+        saveMasterConfig(updated)
     }
 
     fun setThemeMode(mode: String): Result<Unit> {
@@ -378,6 +479,19 @@ class ClockRepository(private val context: Context) {
         }
     }
 
+    fun setSnapToEdgeEnabled(enabled: Boolean): Result<Unit> {
+        return try {
+            val updated = _masterClock.value.copy(isSnapToEdgeEnabled = enabled)
+            if (saveMasterConfig(updated)) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException("Storage write failed"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     fun setNtpSyncEnabled(enabled: Boolean): Result<Unit> {
         return try {
             val updated = _masterClock.value.copy(isNtpSyncEnabled = enabled)
@@ -406,10 +520,42 @@ class ClockRepository(private val context: Context) {
         }
     }
 
-    fun updateClockPosition(configId: String, x: Int, y: Int) {
+    fun setStandbyShowCentiseconds(show: Boolean): Result<Unit> {
+        return try {
+            val updated = _masterClock.value.copy(showStandbyCentiseconds = show)
+            if (saveMasterConfig(updated)) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException("Storage write failed"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun setStandbyLayoutStyle(style: String): Result<Unit> {
+        return try {
+            val safeStyle = if (style == "dual") "dual" else "classic"
+            val updated = _masterClock.value.copy(standbyLayoutStyle = safeStyle)
+            if (saveMasterConfig(updated)) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException("Storage write failed"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun updateClockPosition(configId: String, x: Int, y: Int, isLandscape: Boolean = false) {
         val current = _masterClock.value
-        if (current.x == x && current.y == y) return
-        val updated = current.copy(x = x, y = y)
+        val updated = if (isLandscape) {
+            if (current.hasLandscapePosition && current.landscapeX == x && current.landscapeY == y) return
+            current.copy(landscapeX = x, landscapeY = y, hasLandscapePosition = true)
+        } else {
+            if (current.x == x && current.y == y) return
+            current.copy(x = x, y = y)
+        }
         _masterClock.value = updated
         _clockConfigs.value = listOf(updated)
         try {
@@ -477,5 +623,27 @@ class ClockRepository(private val context: Context) {
 
     fun markStoreReviewPromptShown() {
         prefs.edit().putBoolean("pref_store_review_prompt_shown", true).apply()
+    }
+
+    fun hasShownWidgetPrompt(): Boolean {
+        return prefs.getBoolean("pref_widget_retention_prompt_shown", false)
+    }
+
+    fun markWidgetPromptShown() {
+        prefs.edit().putBoolean("pref_widget_retention_prompt_shown", true).apply()
+    }
+
+    fun hasDismissedHomeWidgetPill(): Boolean {
+        return prefs.getBoolean("pref_home_widget_pill_dismissed", false)
+    }
+
+    fun markHomeWidgetPillDismissed() {
+        prefs.edit().putBoolean("pref_home_widget_pill_dismissed", true).apply()
+    }
+
+    fun incrementOverlayStopCount(): Int {
+        val next = prefs.getInt("pref_overlay_stop_count", 0) + 1
+        prefs.edit().putInt("pref_overlay_stop_count", next).apply()
+        return next
     }
 }

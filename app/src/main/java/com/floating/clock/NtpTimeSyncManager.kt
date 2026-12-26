@@ -1,17 +1,25 @@
 package com.floating.clock
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.SystemClock
 import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -33,13 +41,14 @@ data class NtpSyncState(
     val lastSyncWallMs: Long = 0L,
     val syncedEpochAtSync: Long = 0L,
     val syncedElapsedAtSync: Long = 0L,
+    val syncedElapsedNanosAtSync: Long = 0L,
     val hasCachedOffset: Boolean = false,
     val errorMessage: String? = null
 )
 
 /**
- * Pure RFC 4330/5905 SNTP millisecond time synchronizer backed by monotonic elapsedRealtime()
- * to avoid device wall-clock jitter.
+ * Pure RFC 4330/5905 SNTP millisecond time synchronizer backed by monotonic
+ * elapsedRealtimeNanos() and concurrent multi-server racing for minimal latency.
  */
 class NtpTimeSyncManager private constructor(context: Context) {
 
@@ -48,9 +57,14 @@ class NtpTimeSyncManager private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var activeSyncJob: Job? = null
     private val completionCallbacks = mutableListOf<(Boolean) -> Unit>()
+    private var lastNetworkResyncElapsedMs: Long = 0L
 
     private val _syncState = MutableStateFlow(loadInitialState())
     val syncState: StateFlow<NtpSyncState> = _syncState.asStateFlow()
+
+    init {
+        registerNetworkCallback()
+    }
 
     companion object {
         private const val TAG = "NtpTimeSyncManager"
@@ -63,7 +77,13 @@ class NtpTimeSyncManager private constructor(context: Context) {
         private const val TRANSMIT_TIME_OFFSET = 40
         private const val OFFSET_1900_TO_1970_SEC = ((365L * 70L) + 17L) * 86400L
         private const val AUTO_RESYNC_INTERVAL_MS = 10 * 60 * 1000L // 10 minutes
-        private const val TIMEOUT_MS = 2500
+        private const val NETWORK_CHANGE_DEBOUNCE_MS = 30 * 1000L // 30 seconds
+        private const val SOCKET_TIMEOUT_MS = 1200
+        private const val RACE_GRACE_AFTER_FIRST_MS = 180L
+        private const val OVERALL_RACE_TIMEOUT_MS = 1600L
+        private const val PROBES_PER_HOST = 3
+        private const val PROBE_SPACING_MS = 15L
+        private const val PREF_FASTEST_HOST = "pref_ntp_fastest_host"
 
         private val DEFAULT_NTP_SERVERS = listOf(
             "ntp.aliyun.com",
@@ -101,6 +121,19 @@ class NtpTimeSyncManager private constructor(context: Context) {
             write32(buffer, offset + 4, fraction)
         }
 
+        internal fun selectLowestRttSampleIndex(rttNanosList: List<Long>): Int {
+            if (rttNanosList.isEmpty()) return -1
+            var bestIdx = 0
+            var bestRtt = rttNanosList[0]
+            for (i in 1 until rttNanosList.size) {
+                if (rttNanosList[i] < bestRtt) {
+                    bestRtt = rttNanosList[i]
+                    bestIdx = i
+                }
+            }
+            return bestIdx
+        }
+
         private fun read32(buffer: ByteArray, offset: Int): Long {
             val b0 = buffer[offset].toLong() and 0xFFL
             val b1 = buffer[offset + 1].toLong() and 0xFFL
@@ -114,6 +147,27 @@ class NtpTimeSyncManager private constructor(context: Context) {
             buffer[offset + 1] = ((value ushr 16) and 0xFFL).toByte()
             buffer[offset + 2] = ((value ushr 8) and 0xFFL).toByte()
             buffer[offset + 3] = (value and 0xFFL).toByte()
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    if (nowElapsed - lastNetworkResyncElapsedMs >= NETWORK_CHANGE_DEBOUNCE_MS) {
+                        lastNetworkResyncElapsedMs = nowElapsed
+                        if (prefs.getBoolean("pref_ntp_sync_enabled", true)) {
+                            syncIfNeeded(force = true)
+                        }
+                    }
+                }
+            })
         }
     }
 
@@ -141,6 +195,10 @@ class NtpTimeSyncManager private constructor(context: Context) {
         if (!ntpEnabled) return System.currentTimeMillis()
         val state = _syncState.value
         return when {
+            state.syncedElapsedNanosAtSync > 0L && state.syncedEpochAtSync > 0L -> {
+                val deltaMs = (SystemClock.elapsedRealtimeNanos() - state.syncedElapsedNanosAtSync + 500_000L) / 1_000_000L
+                state.syncedEpochAtSync + deltaMs
+            }
             state.syncedElapsedAtSync > 0L && state.syncedEpochAtSync > 0L -> {
                 state.syncedEpochAtSync + (SystemClock.elapsedRealtime() - state.syncedElapsedAtSync)
             }
@@ -171,7 +229,7 @@ class NtpTimeSyncManager private constructor(context: Context) {
         }
 
         activeSyncJob = scope.launch {
-            performSync(minSyncingDisplayMs = if (force) 1100L else 0L)
+            performSync()
         }
     }
 
@@ -191,45 +249,67 @@ class NtpTimeSyncManager private constructor(context: Context) {
     private data class NtpSample(
         val host: String,
         val offsetMs: Long,
+        val rttNanos: Long,
         val rttMs: Long,
         val serverEpochAtResponse: Long,
-        val elapsedAtResponse: Long
+        val elapsedAtResponseMs: Long,
+        val elapsedAtResponseNanos: Long
     )
 
-    private suspend fun performSync(minSyncingDisplayMs: Long = 0L) {
-        val syncStartedElapsed = SystemClock.elapsedRealtime()
+    private fun orderedCandidateServers(): List<String> {
+        val preferred = prefs.getString(PREF_FASTEST_HOST, null)?.takeIf { it.isNotBlank() }
+        return if (preferred != null && preferred in DEFAULT_NTP_SERVERS) {
+            listOf(preferred) + DEFAULT_NTP_SERVERS.filterNot { it == preferred }
+        } else {
+            DEFAULT_NTP_SERVERS
+        }
+    }
+
+    private suspend fun performSync() {
         val previous = _syncState.value
         _syncState.value = previous.copy(status = NtpSyncStatus.SYNCING, errorMessage = null)
         com.floating.clock.widget.ChronosWidgetUpdater.refreshAllWidgets(appContext)
 
         var bestOverall: NtpSample? = null
         var lastError: String? = null
+        val candidates = orderedCandidateServers()
 
-        for (host in DEFAULT_NTP_SERVERS) {
-            try {
-                // Take 3 quick samples against the first reachable host and keep the lowest-RTT one
-                var bestForHost: NtpSample? = null
-                repeat(3) {
-                    val sample = querySingleNtpServer(host)
-                    if (bestForHost == null || sample.rttMs < bestForHost!!.rttMs) {
-                        bestForHost = sample
+        coroutineScope {
+            val firstSuccess = CompletableDeferred<Unit>()
+            val lock = Any()
+            val jobs = candidates.map { host ->
+                async {
+                    try {
+                        val sample = queryHostBurst(host)
+                        if (sample != null) {
+                            synchronized(lock) {
+                                if (bestOverall == null || sample.rttNanos < bestOverall!!.rttNanos) {
+                                    bestOverall = sample
+                                }
+                            }
+                            firstSuccess.complete(Unit)
+                        }
+                    } catch (e: Exception) {
+                        val msg = e.localizedMessage ?: e.javaClass.simpleName
+                        synchronized(lock) {
+                            lastError = msg
+                        }
+                        Log.w(TAG, "SNTP query failed for $host: $msg")
                     }
                 }
-                if (bestForHost != null) {
-                    bestOverall = bestForHost
-                    break
-                }
-            } catch (e: Exception) {
-                lastError = e.localizedMessage ?: e.javaClass.simpleName
-                Log.w(TAG, "SNTP query failed for $host: $lastError")
             }
-        }
 
-        if (minSyncingDisplayMs > 0L) {
-            val remaining = minSyncingDisplayMs - (SystemClock.elapsedRealtime() - syncStartedElapsed)
-            if (remaining > 0L) {
-                delay(remaining)
+            // Wait for the first host to succeed (up to OVERALL_RACE_TIMEOUT_MS),
+            // then give concurrent peers a short grace window to beat its RTT.
+            val gotFirst = withTimeoutOrNull(OVERALL_RACE_TIMEOUT_MS) {
+                firstSuccess.await()
+                true
+            } ?: false
+
+            if (gotFirst) {
+                delay(RACE_GRACE_AFTER_FIRST_MS)
             }
+            jobs.forEach { it.cancel() }
         }
 
         val winner = bestOverall
@@ -240,6 +320,7 @@ class NtpTimeSyncManager private constructor(context: Context) {
                 .putLong("pref_ntp_offset_ms", winner.offsetMs)
                 .putLong("pref_ntp_accuracy_ms", accuracy)
                 .putString("pref_ntp_server", winner.host)
+                .putString(PREF_FASTEST_HOST, winner.host)
                 .putLong("pref_ntp_sync_wall_ms", nowWall)
                 .apply()
 
@@ -251,7 +332,8 @@ class NtpTimeSyncManager private constructor(context: Context) {
                 serverHost = winner.host,
                 lastSyncWallMs = nowWall,
                 syncedEpochAtSync = winner.serverEpochAtResponse,
-                syncedElapsedAtSync = winner.elapsedAtResponse,
+                syncedElapsedAtSync = winner.elapsedAtResponseMs,
+                syncedElapsedNanosAtSync = winner.elapsedAtResponseNanos,
                 hasCachedOffset = true,
                 errorMessage = null
             )
@@ -271,54 +353,77 @@ class NtpTimeSyncManager private constructor(context: Context) {
         }
     }
 
-    private fun querySingleNtpServer(host: String): NtpSample {
+    /**
+     * Resolves DNS once and reuses one DatagramSocket for a quick multi-packet burst,
+     * returning the lowest-RTT sample to reject first-packet network wakeup jitter.
+     */
+    private suspend fun queryHostBurst(host: String): NtpSample? {
+        val address = InetAddress.getByName(host)
         var socket: DatagramSocket? = null
+        val samples = mutableListOf<NtpSample>()
         try {
-            socket = DatagramSocket().apply { soTimeout = TIMEOUT_MS }
-            val address = InetAddress.getByName(host)
-            val buffer = ByteArray(NTP_PACKET_SIZE)
-            buffer[0] = ((NTP_VERSION shl 3) or NTP_MODE_CLIENT).toByte()
+            socket = DatagramSocket().apply { soTimeout = SOCKET_TIMEOUT_MS }
+            val requestBuffer = ByteArray(NTP_PACKET_SIZE)
+            val responseBuffer = ByteArray(NTP_PACKET_SIZE)
 
-            val requestTime = System.currentTimeMillis()
-            val requestTicks = SystemClock.elapsedRealtime()
-            writeTimeStamp(buffer, TRANSMIT_TIME_OFFSET, requestTime)
+            repeat(PROBES_PER_HOST) { attempt ->
+                if (attempt > 0) {
+                    delay(PROBE_SPACING_MS)
+                }
+                requestBuffer.fill(0)
+                requestBuffer[0] = ((NTP_VERSION shl 3) or NTP_MODE_CLIENT).toByte()
 
-            val requestPacket = DatagramPacket(buffer, buffer.size, address, NTP_PORT)
-            socket.send(requestPacket)
+                val requestTime = System.currentTimeMillis()
+                val requestNanos = SystemClock.elapsedRealtimeNanos()
+                writeTimeStamp(requestBuffer, TRANSMIT_TIME_OFFSET, requestTime)
 
-            val responsePacket = DatagramPacket(buffer, buffer.size)
-            socket.receive(responsePacket)
-            val responseTicks = SystemClock.elapsedRealtime()
+                val requestPacket = DatagramPacket(requestBuffer, requestBuffer.size, address, NTP_PORT)
+                socket.send(requestPacket)
 
-            val stratum = buffer[1].toInt() and 0xFF
-            if (stratum == 0) {
-                throw IllegalStateException("Kiss-o'-Death stratum 0 from $host")
+                val responsePacket = DatagramPacket(responseBuffer, responseBuffer.size)
+                socket.receive(responsePacket)
+                val responseNanos = SystemClock.elapsedRealtimeNanos()
+                val responseMs = SystemClock.elapsedRealtime()
+
+                val stratum = responseBuffer[1].toInt() and 0xFF
+                if (stratum == 0) {
+                    throw IllegalStateException("Kiss-o'-Death stratum 0 from $host")
+                }
+
+                val originateTime = readTimeStamp(responseBuffer, ORIGINATE_TIME_OFFSET)
+                val receiveTime = readTimeStamp(responseBuffer, RECEIVE_TIME_OFFSET)
+                val transmitTime = readTimeStamp(responseBuffer, TRANSMIT_TIME_OFFSET)
+                if (receiveTime <= 0L || transmitTime <= 0L) {
+                    throw IllegalStateException("Invalid NTP timestamp from $host")
+                }
+
+                val t1 = if (originateTime > 0L) originateTime else requestTime
+                val elapsedNanos = (responseNanos - requestNanos).coerceAtLeast(0L)
+                val elapsedMs = (elapsedNanos + 500_000L) / 1_000_000L
+                val t4 = requestTime + elapsedMs
+                val serverProcessingMs = (transmitTime - receiveTime).coerceAtLeast(0L)
+                val rttNanos = (elapsedNanos - serverProcessingMs * 1_000_000L).coerceAtLeast(1_000_000L)
+                val rttMs = ((rttNanos + 500_000L) / 1_000_000L).coerceAtLeast(1L)
+                val offset = ((receiveTime - t1) + (transmitTime - t4)) / 2L
+
+                samples.add(
+                    NtpSample(
+                        host = host,
+                        offsetMs = offset,
+                        rttNanos = rttNanos,
+                        rttMs = rttMs,
+                        serverEpochAtResponse = t4 + offset,
+                        elapsedAtResponseMs = responseMs,
+                        elapsedAtResponseNanos = responseNanos
+                    )
+                )
             }
-
-            val originateTime = readTimeStamp(buffer, ORIGINATE_TIME_OFFSET)
-            val receiveTime = readTimeStamp(buffer, RECEIVE_TIME_OFFSET)
-            val transmitTime = readTimeStamp(buffer, TRANSMIT_TIME_OFFSET)
-            if (receiveTime <= 0L || transmitTime <= 0L) {
-                throw IllegalStateException("Invalid NTP timestamp from $host")
-            }
-
-            val t1 = if (originateTime > 0L) originateTime else requestTime
-            val elapsedMs = (responseTicks - requestTicks).coerceAtLeast(0L)
-            val t4 = requestTime + elapsedMs
-            val serverProcessing = (transmitTime - receiveTime).coerceAtLeast(0L)
-            val rtt = (elapsedMs - serverProcessing).coerceAtLeast(1L)
-            val offset = ((receiveTime - t1) + (transmitTime - t4)) / 2L
-
-            return NtpSample(
-                host = host,
-                offsetMs = offset,
-                rttMs = rtt,
-                serverEpochAtResponse = t4 + offset,
-                elapsedAtResponse = responseTicks
-            )
         } finally {
             socket?.close()
         }
+
+        val bestIdx = selectLowestRttSampleIndex(samples.map { it.rttNanos })
+        return if (bestIdx >= 0) samples[bestIdx] else null
     }
 
     fun formatSignedOffset(offsetMs: Long = _syncState.value.offsetMs): String {

@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">플로팅 시계</string>
+    <string name="tile_label">플로팅 시계</string>
+    <string name="widget_label_compact">플로팅 시계 · 미니 (2×1)</string>
+    <string name="widget_label_standard">플로팅 시계 · 표준 (3×2)</string>
+    <string name="widget_label_large">플로팅 시계 · 와이드 (4×2)</string>
+    <string name="widget_description_compact">플로팅 실행 버튼이 포함된 초소형 시계 위젯</string>
+    <string name="widget_description_standard">테마·시간대·NTP 동기화를 지원하는 표준 시계 위젯</string>
+    <string name="widget_description_large">날짜·시간대·NTP 동기화를 지원하는 와이드 시계 위젯</string>
+</resources>

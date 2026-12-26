@@ -25,4 +25,11 @@ class NtpTimestampTest {
         val buffer = ByteArray(48)
         assertEquals(0L, NtpTimeSyncManager.readTimeStamp(buffer, 32))
     }
+
+    @Test
+    fun selectLowestRttSampleIndexPicksMinimumLatencySample() {
+        val rtts = listOf(84_000_000L, 18_500_000L, 26_200_000L)
+        assertEquals(1, NtpTimeSyncManager.selectLowestRttSampleIndex(rtts))
+        assertEquals(-1, NtpTimeSyncManager.selectLowestRttSampleIndex(emptyList()))
+    }
 }

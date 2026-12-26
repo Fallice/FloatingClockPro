@@ -13,8 +13,8 @@ android {
         applicationId = "com.floating.clock"
         minSdk = 24
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.5.3"
+        versionCode = 32
+        versionName = "1.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -93,6 +93,9 @@ dependencies {
 
     // AdMob SDK
     implementation("com.google.android.gms:play-services-ads:23.6.0")
+
+    // Google Play Billing Library (8.0.0+ required by Play Console)
+    implementation("com.android.billingclient:billing-ktx:8.0.0")
 
     // JSON处理
     implementation("com.google.code.gson:gson:2.10.1")

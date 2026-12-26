@@ -1,8 +1,10 @@
 package com.floating.clock.ui
 
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -28,9 +31,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.floating.clock.NtpTimeSyncManager
 import com.floating.clock.data.ClockConfig
+import com.floating.clock.data.ClockSkin
 import com.floating.clock.ui.theme.*
 import kotlinx.coroutines.delay
 import java.util.*
+import kotlin.math.roundToInt
 
 @Composable
 fun HomeClockWidget(
@@ -38,16 +43,20 @@ fun HomeClockWidget(
     hasPermission: Boolean = true,
     isActive: Boolean = false,
     ntpSyncManager: NtpTimeSyncManager? = null,
+    onFullscreenClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
+    val currentSkin = LocalClockSkin.current
+    val isRacing = currentSkin == ClockSkin.RACING_CRIMSON
     val strings = LocalAppStrings.current
+    val localView = LocalView.current
 
     var timeHms by remember { mutableStateOf("16:37:12") }
     var timeMs by remember { mutableStateOf("56") }
     var timeAmPm by remember { mutableStateOf("") }
 
-    // Precision update (50Hz when showing centiseconds, 10Hz when hidden)
+    // VSync-aligned zero-GC update when showing centiseconds; 1Hz whole-second aligned when hidden
     LaunchedEffect(config.timeZoneId, config.timezoneMode, config.is24HourFormat, config.showCentiseconds, config.isNtpSyncEnabled) {
         val effectiveTzId = if (config.timezoneMode == "system") {
             TimeZone.getDefault().id
@@ -56,33 +65,46 @@ fun HomeClockWidget(
         }
         val timeZone = TimeZone.getTimeZone(effectiveTzId)
         val calendar = Calendar.getInstance(timeZone)
-        val refreshMs = if (config.showCentiseconds) 20L else 100L
+        var lastSecondEpoch = Long.MIN_VALUE
+        var lastCentisecond = -1
 
         while (true) {
             val now = ntpSyncManager?.currentTimeMillis(config.isNtpSyncEnabled) ?: System.currentTimeMillis()
-            calendar.timeInMillis = now
-
-            val hour = if (config.is24HourFormat) {
-                calendar.get(Calendar.HOUR_OF_DAY)
-            } else {
-                calendar.get(Calendar.HOUR).let { if (it == 0) 12 else it }
+            val currentSecondEpoch = now / 1000L
+            if (currentSecondEpoch != lastSecondEpoch) {
+                lastSecondEpoch = currentSecondEpoch
+                calendar.timeInMillis = now
+                val hour = if (config.is24HourFormat) {
+                    calendar.get(Calendar.HOUR_OF_DAY)
+                } else {
+                    calendar.get(Calendar.HOUR).let { if (it == 0) 12 else it }
+                }
+                val minute = calendar.get(Calendar.MINUTE)
+                val second = calendar.get(Calendar.SECOND)
+                val hStr = if (hour < 10) "0$hour" else "$hour"
+                val mStr = if (minute < 10) "0$minute" else "$minute"
+                val sStr = if (second < 10) "0$second" else "$second"
+                timeHms = "$hStr:$mStr:$sStr"
+                timeAmPm = if (config.is24HourFormat) {
+                    ""
+                } else if (calendar.get(Calendar.AM_PM) == Calendar.AM) {
+                    "AM"
+                } else {
+                    "PM"
+                }
             }
-            val minute = calendar.get(Calendar.MINUTE)
-            val second = calendar.get(Calendar.SECOND)
-            val millisecond = calendar.get(Calendar.MILLISECOND)
-            val centisecond = (millisecond / 10) % 100
 
-            timeHms = String.format(Locale.US, "%02d:%02d:%02d", hour, minute, second)
-            timeAmPm = if (config.is24HourFormat) {
-                ""
-            } else if (calendar.get(Calendar.AM_PM) == Calendar.AM) {
-                "AM"
+            val msIntoSec = (now % 1000L).let { if (it < 0L) it + 1000L else it }
+            if (config.showCentiseconds) {
+                val cs = (msIntoSec / 10L).toInt()
+                if (cs != lastCentisecond) {
+                    lastCentisecond = cs
+                    timeMs = if (cs < 10) "0$cs" else "$cs"
+                }
+                withFrameNanos { }
             } else {
-                "PM"
+                delay((1000L - msIntoSec).coerceIn(16L, 1000L))
             }
-            timeMs = String.format(Locale.US, "%02d", centisecond)
-
-            delay(refreshMs)
         }
     }
 
@@ -109,38 +131,26 @@ fun HomeClockWidget(
 
     val outerShadowColor = if (isDark) Color.Black.copy(alpha = 0.95f) else Color(0xFFBDC5D2).copy(alpha = 0.78f)
     val outerHighlightColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.White
-    val outerFrameBrush = if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF2B2E36),
-                Color(0xFF1C1D22),
-                Color(0xFF121316)
-            )
+    val outerFrameBrush = when {
+        isRacing -> Brush.linearGradient(
+            colors = listOf(Color(0xFFFFFFFF), Color(0xFFE6E9EF), Color(0xFFD0D5DF))
         )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(
-                Color(0xFFFFFFFF),
-                Color(0xFFDFE3EA),
-                Color(0xFFCDD3DC)
-            )
+        isDark -> Brush.verticalGradient(
+            colors = listOf(Color(0xFF2B2E36), Color(0xFF1C1D22), Color(0xFF121316))
+        )
+        else -> Brush.linearGradient(
+            colors = listOf(Color(0xFFFFFFFF), Color(0xFFDFE3EA), Color(0xFFCDD3DC))
         )
     }
-    val outerBorderBrush = if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.04f),
-                Color.Black.copy(alpha = 0.85f)
-            )
+    val outerBorderBrush = when {
+        isRacing -> Brush.verticalGradient(
+            colors = listOf(Color.White, Color(0xFFD4D8E0), Color(0xFF9EA6B5))
         )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.95f),
-                Color(0xFFD5DBE4),
-                Color(0xFFB8C0CC)
-            )
+        isDark -> Brush.verticalGradient(
+            colors = listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.04f), Color.Black.copy(alpha = 0.85f))
+        )
+        else -> Brush.verticalGradient(
+            colors = listOf(Color.White.copy(alpha = 0.95f), Color(0xFFD5DBE4), Color(0xFFB8C0CC))
         )
     }
 
@@ -180,7 +190,11 @@ fun HomeClockWidget(
     val ghostColor = if (isDark) Color.White.copy(alpha = 0.042f) else Color(0xFF0F172A).copy(alpha = 0.055f)
     val hmsColor = if (isDark) Color(0xFFFFFFFF) else Color(0xFF0F172A)
     val dotColor = if (isDark) Color(0xFF717682) else Color(0xFF94A3B8)
-    val msColor = if (isDark) Color(0xFFD1D5DB) else Color(0xFF475569)
+    val msColor = when {
+        isRacing -> Color(0xFFEF4444)
+        isDark -> Color(0xFFD1D5DB)
+        else -> Color(0xFF475569)
+    }
     val dividerColor = if (isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFCBD5E1).copy(alpha = 0.70f)
 
     Column(
@@ -221,6 +235,38 @@ fun HomeClockWidget(
                         shape = RoundedCornerShape(16.dp)
                     )
             ) {
+                // Racing Crimson: subtle micro-grid texture + uniform crisp white top/bottom bezel ticks (9fcd6b06)
+                if (isRacing) {
+                    Canvas(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(RoundedCornerShape(16.dp))
+                    ) {
+                        val gridStep = 16.dp.toPx()
+                        val gridCol = Color.White.copy(alpha = 0.03f)
+                        var x = gridStep
+                        while (x < size.width) {
+                            drawLine(gridCol, Offset(x, 0f), Offset(x, size.height), strokeWidth = 0.6.dp.toPx())
+                            x += gridStep
+                        }
+                        var y = gridStep
+                        while (y < size.height) {
+                            drawLine(gridCol, Offset(0f, y), Offset(size.width, y), strokeWidth = 0.6.dp.toPx())
+                            y += gridStep
+                        }
+                        // Top & bottom precision bezel tick marks (uniform white, no red)
+                        val tickStep = 8.dp.toPx()
+                        val tickCol = Color.White.copy(alpha = 0.14f)
+                        val tickH = 5.5.dp.toPx()
+                        var tx = 16.dp.toPx()
+                        while (tx < size.width - 16.dp.toPx()) {
+                            drawLine(tickCol, Offset(tx, 5.dp.toPx()), Offset(tx, 5.dp.toPx() + tickH), strokeWidth = 1.dp.toPx())
+                            drawLine(tickCol, Offset(tx, size.height - 5.dp.toPx() - tickH), Offset(tx, size.height - 5.dp.toPx()), strokeWidth = 1.dp.toPx())
+                            tx += tickStep
+                        }
+                    }
+                }
+
                 // Glass optical reflection across upper 48% of the LCD face
                 Box(
                     modifier = Modifier
@@ -230,6 +276,46 @@ fun HomeClockWidget(
                         .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                         .background(brush = glassReflectionBrush)
                 )
+
+                // Tactile Circular Fullscreen Entry Button at top-right inside LCD core (Stitch 9cd7454b & 1c3285fe)
+                if (onFullscreenClick != null) {
+                    val fsBg = if (isDark) {
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF2A2D36), Color(0xFF17181C), Color(0xFF101114))
+                        )
+                    } else {
+                        Brush.linearGradient(
+                            colors = listOf(Color.White, Color(0xFFECEFF4))
+                        )
+                    }
+                    val fsBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFD2D8E2)
+                    val fsIconTint = if (isDark) Color(0xFFA3A8B4) else Color(0xFF475569)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 12.dp, end = 12.dp)
+                            .size(28.dp)
+                            .neumorphicCircularShadow(
+                                elevation = 4.dp,
+                                shadowColor = if (isDark) Color.Black.copy(alpha = 0.85f) else Color(0xFF94A3B8).copy(alpha = 0.45f),
+                                highlightColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.White,
+                                offsetX = 2.dp,
+                                offsetY = 3.dp,
+                                blurRadius = 6.dp,
+                                highlightBlur = 4.dp
+                            )
+                            .clip(CircleShape)
+                            .background(brush = fsBg)
+                            .border(0.8.dp, fsBorder, CircleShape)
+                            .clickable { onFullscreenClick() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        DisplayMonitorIcon(
+                            tint = fsIconTint,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
 
                 // Main Content Column: Active Digital Readout + Ghost Segments + Divider + Subline
                 Column(
@@ -259,6 +345,29 @@ fun HomeClockWidget(
                                 .scale(scaleX = 1f, scaleY = 1.08f)
                         )
 
+                        val hmsShadow = if (isDark) {
+                            Shadow(
+                                color = Color.Black.copy(alpha = 0.96f),
+                                offset = Offset(0f, 3.5f),
+                                blurRadius = 9f
+                            )
+                        } else {
+                            Shadow(
+                                color = Color.White.copy(alpha = 0.92f),
+                                offset = Offset(0f, 2f),
+                                blurRadius = 2f
+                            )
+                        }
+                        val msShadow = if (isRacing) {
+                            Shadow(
+                                color = Color(0xFFFF3B30).copy(alpha = 0.65f),
+                                offset = Offset.Zero,
+                                blurRadius = 14f
+                            )
+                        } else {
+                            hmsShadow
+                        }
+
                         val activeTimeText = buildAnnotatedString {
                             withStyle(
                                 SpanStyle(
@@ -266,7 +375,8 @@ fun HomeClockWidget(
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = JetBrainsMono,
                                     color = hmsColor,
-                                    letterSpacing = (-1.5).sp
+                                    letterSpacing = (-1.5).sp,
+                                    shadow = hmsShadow
                                 )
                             ) {
                                 append(timeHms)
@@ -278,7 +388,8 @@ fun HomeClockWidget(
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = JetBrainsMono,
                                         color = dotColor,
-                                        letterSpacing = 1.sp
+                                        letterSpacing = 1.sp,
+                                        shadow = if (isRacing) msShadow else hmsShadow
                                     )
                                 ) {
                                     append(".")
@@ -289,7 +400,8 @@ fun HomeClockWidget(
                                         fontWeight = FontWeight.SemiBold,
                                         fontFamily = JetBrainsMono,
                                         color = msColor,
-                                        letterSpacing = (-0.5).sp
+                                        letterSpacing = (-0.5).sp,
+                                        shadow = msShadow
                                     )
                                 ) {
                                     append(timeMs)
@@ -302,7 +414,8 @@ fun HomeClockWidget(
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = JetBrainsMono,
                                         color = msColor,
-                                        letterSpacing = 0.5.sp
+                                        letterSpacing = 0.5.sp,
+                                        shadow = msShadow
                                     )
                                 ) {
                                     append(" $timeAmPm")
@@ -313,22 +426,7 @@ fun HomeClockWidget(
                         Text(
                             text = activeTimeText,
                             textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            style = TextStyle(
-                                shadow = if (isDark) {
-                                    Shadow(
-                                        color = Color.Black.copy(alpha = 0.92f),
-                                        offset = Offset(0f, 4f),
-                                        blurRadius = 8f
-                                    )
-                                } else {
-                                    Shadow(
-                                        color = Color.White.copy(alpha = 0.9f),
-                                        offset = Offset(0f, 2f),
-                                        blurRadius = 2f
-                                    )
-                                }
-                            )
+                            maxLines = 1
                         )
                     }
 
@@ -401,25 +499,37 @@ fun HomeClockWidget(
                                     .background(badgeBgColor)
                                     .border(
                                         width = 1.dp,
-                                        color = ChronosAmberFilament.copy(alpha = 0.35f),
+                                        color = ChronosAmberFilament.copy(alpha = 0.28f),
                                         shape = RoundedCornerShape(4.dp)
                                     )
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = strings.unauthorized,
                                     fontFamily = JetBrainsMono,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     fontSize = 9.sp,
+                                    lineHeight = 11.sp,
                                     color = badgeTextColor,
-                                    letterSpacing = 1.sp
+                                    letterSpacing = 0.8.sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
                     } else {
                         val readyTextColor = if (isDark) Color(0xFFA0A5B0) else Color(0xFF64748B)
-                        val activeStatusColor = if (isDark) ChronosPhosphorGreen else Color(0xFF059669)
-                        val dotActiveColor = if (isDark) ChronosPhosphorGreen else Color(0xFF10B981)
+                        val activeStatusColor = when {
+                            isRacing -> Color(0xFFEF4444)
+                            isDark -> ChronosPhosphorGreen
+                            else -> Color(0xFF059669)
+                        }
+                        val dotActiveColor = when {
+                            isRacing -> Color(0xFFEF4444)
+                            isDark -> ChronosPhosphorGreen
+                            else -> Color(0xFF10B981)
+                        }
 
                         Row(
                             modifier = Modifier
@@ -468,8 +578,12 @@ fun HomeClockWidget(
             }
         }
 
-        // Hardware specification caption underneath frame
+        // Skin name + real accuracy & refresh rate caption underneath frame
         val specColor = if (isDark) Color(0xFF6B7280) else Color(0xFF64748B)
+        val skinName = currentSkin.localizedName(strings)
+        val accuracyText = if (config.showCentiseconds) strings.hardwareAccuracy001 else strings.hardwareAccuracy1
+        val screenHz = (localView.display?.refreshRate ?: 60f).roundToInt().coerceAtLeast(1)
+        val effectiveHz = if (!config.showCentiseconds) 1 else screenHz.coerceAtMost(100)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -478,14 +592,14 @@ fun HomeClockWidget(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = strings.hardwareSpecLeft,
+                text = "$skinName • $accuracyText",
                 fontFamily = JetBrainsMono,
                 fontSize = 9.5.sp,
                 color = specColor,
                 letterSpacing = 0.8.sp
             )
             Text(
-                text = strings.hardwareSpecRight,
+                text = "${strings.hardwareRefreshPrefix} ${effectiveHz}Hz",
                 fontFamily = JetBrainsMono,
                 fontSize = 9.5.sp,
                 color = specColor,

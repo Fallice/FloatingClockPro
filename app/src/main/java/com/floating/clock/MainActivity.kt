@@ -50,7 +50,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,11 +61,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.floating.clock.data.ClockConfig
+import com.floating.clock.data.ClockSkin
 import com.floating.clock.ui.DisplayMonitorIcon
 import com.floating.clock.ui.HapticCue
 import com.floating.clock.ui.HomeClockWidget
 import com.floating.clock.ui.LockIcon
 import com.floating.clock.ui.PowerIcon
+import com.floating.clock.ui.RemoveAdsScreen
 import com.floating.clock.ui.SettingsGearIcon
 import com.floating.clock.ui.SettingsScreen
 import com.floating.clock.ui.ShieldAlertIcon
@@ -159,14 +161,29 @@ class MainActivity : ComponentActivity() {
             WindowCompat.setDecorFitsSystemWindows(window, false)
             setContent {
                 val repository = clockManager.getRepository()
+                val billingManager = remember { BillingManager.getInstance(this@MainActivity) }
+                LaunchedEffect(billingManager) {
+                    billingManager.startConnection()
+                }
+                val isLifetimePro by billingManager.isAdFree.collectAsState()
+                val trialManager = remember { ProTrialManager.getInstance(this@MainActivity) }
+                val isTrialActive by trialManager.isTrialActive.collectAsState()
+                val trialRemainingMs by trialManager.trialRemainingMs.collectAsState()
+                val hasEffectivePro = isLifetimePro || isTrialActive
+                val masterConfig by repository.masterClock.collectAsState()
                 val themeMode by repository.themeMode.collectAsState()
                 val languageCode by repository.languageCode.collectAsState()
                 val hapticEnabled by repository.hapticEnabled.collectAsState()
                 val systemDark = isSystemInDarkTheme()
-                val isDarkTheme = resolveIsDarkTheme(themeMode, systemDark)
+                val effectiveSkin = resolveEffectiveClockSkin(masterConfig, systemDark, hasEffectivePro)
+                LaunchedEffect(hasEffectivePro, masterConfig.darkSkinId, masterConfig.lightSkinId, masterConfig.manualSkinId) {
+                    repository.resetProSkinIfRevoked(hasEffectivePro)
+                }
+                val settingsIsDark = resolveIsDarkTheme(themeMode, systemDark)
+                val isDarkTheme = effectiveSkin.isDark
                 val appStrings = remember(languageCode) { getAppStrings(languageCode) }
 
-                LaunchedEffect(isDarkTheme) {
+                LaunchedEffect(isDarkTheme, settingsIsDark) {
                     WindowCompat.setDecorFitsSystemWindows(window, false)
                     WindowInsetsControllerCompat(window, window.decorView).apply {
                         isAppearanceLightStatusBars = !isDarkTheme
@@ -180,6 +197,7 @@ class MainActivity : ComponentActivity() {
                     hapticEnabled = hapticEnabled
                 ) {
                     var currentScreen by remember { mutableStateOf("home") }
+                    var settingsInitialSubscreen by remember { mutableStateOf("main") }
 
                     BackHandler(enabled = currentScreen != "home") {
                         currentScreen = "home"
@@ -193,8 +211,22 @@ class MainActivity : ComponentActivity() {
                         AnimatedContent(
                             targetState = currentScreen,
                             transitionSpec = {
-                                if (targetState == "settings") {
-                                    ContentTransform(
+                                when {
+                                    targetState == "remove_ads" -> ContentTransform(
+                                        targetContentEnter = slideInVertically(
+                                            animationSpec = tween(300, easing = FastOutSlowInEasing)
+                                        ) { it },
+                                        initialContentExit = fadeOut(animationSpec = tween(220)),
+                                        targetContentZIndex = 2f
+                                    )
+                                    initialState == "remove_ads" && targetState == "home" -> ContentTransform(
+                                        targetContentEnter = fadeIn(animationSpec = tween(220)),
+                                        initialContentExit = slideOutVertically(
+                                            animationSpec = tween(280, easing = FastOutSlowInEasing)
+                                        ) { it },
+                                        targetContentZIndex = 0f
+                                    )
+                                    targetState == "settings" -> ContentTransform(
                                         targetContentEnter = slideInHorizontally(
                                             animationSpec = tween(260, easing = FastOutSlowInEasing)
                                         ) { it },
@@ -203,8 +235,7 @@ class MainActivity : ComponentActivity() {
                                         ) { -it / 5 },
                                         targetContentZIndex = 1f
                                     )
-                                } else {
-                                    ContentTransform(
+                                    else -> ContentTransform(
                                         targetContentEnter = slideInHorizontally(
                                             animationSpec = tween(260, easing = FastOutSlowInEasing)
                                         ) { -it / 5 },
@@ -219,22 +250,55 @@ class MainActivity : ComponentActivity() {
                         ) { screen ->
                             when (screen) {
                                 "home" -> {
-                                    MainScreen(
-                                        clockManager = clockManager,
-                                        onNavigateToSettings = { currentScreen = "settings" },
-                                        onRequestPermission = {
-                                            if (!PermissionHelper.hasOverlayPermission(this@MainActivity)) {
-                                                PermissionHelper.requestOverlayPermission(overlayPermissionLauncher)
+                                    CompositionLocalProvider(LocalClockSkin provides effectiveSkin) {
+                                        MainScreen(
+                                            clockManager = clockManager,
+                                            billingManager = billingManager,
+                                            isAdFree = hasEffectivePro,
+                                            isLifetimePro = isLifetimePro,
+                                            isTrialActive = isTrialActive,
+                                            trialRemainingMs = trialRemainingMs,
+                                            onNavigateToPro = { currentScreen = "remove_ads" },
+                                            onNavigateToSettings = {
+                                                settingsInitialSubscreen = "main"
+                                                currentScreen = "settings"
+                                            },
+                                            onNavigateToWidgets = {
+                                                settingsInitialSubscreen = "widgets"
+                                                currentScreen = "settings"
+                                            },
+                                            onLaunchStandby = {
+                                                startActivity(Intent(this@MainActivity, StandbyClockActivity::class.java))
+                                            },
+                                            onRequestPermission = {
+                                                if (!PermissionHelper.hasOverlayPermission(this@MainActivity)) {
+                                                    PermissionHelper.requestOverlayPermission(overlayPermissionLauncher)
+                                                }
                                             }
-                                        }
-                                    )
+                                        )
+                                    }
+                                }
+                                "remove_ads" -> {
+                                    CompositionLocalProvider(LocalIsDarkTheme provides settingsIsDark) {
+                                        RemoveAdsScreen(
+                                            billingManager = billingManager,
+                                            onBack = { currentScreen = "home" }
+                                        )
+                                    }
                                 }
                                 "settings" -> {
-                                    SettingsScreen(
-                                        repository = repository,
-                                        ntpSyncManager = clockManager.ntpSyncManager,
-                                        onBack = { currentScreen = "home" }
-                                    )
+                                    CompositionLocalProvider(LocalIsDarkTheme provides settingsIsDark) {
+                                        SettingsScreen(
+                                            repository = repository,
+                                            ntpSyncManager = clockManager.ntpSyncManager,
+                                            billingManager = billingManager,
+                                            initialSubscreen = settingsInitialSubscreen,
+                                            onOpenStandby = {
+                                                startActivity(Intent(this@MainActivity, StandbyClockActivity::class.java))
+                                            },
+                                            onBack = { currentScreen = "home" }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -256,7 +320,15 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainScreen(
     clockManager: MultiClockManager,
+    billingManager: BillingManager,
+    isAdFree: Boolean = false,
+    isLifetimePro: Boolean = false,
+    isTrialActive: Boolean = false,
+    trialRemainingMs: Long = 0L,
+    onNavigateToPro: () -> Unit = {},
     onNavigateToSettings: () -> Unit,
+    onNavigateToWidgets: () -> Unit = {},
+    onLaunchStandby: () -> Unit = {},
     onRequestPermission: () -> Unit
 ) {
     val repository = clockManager.getRepository()
@@ -277,13 +349,24 @@ fun MainScreen(
     }
 
     var hasPermission by remember { mutableStateOf(PermissionHelper.hasOverlayPermission(context)) }
+    var pinnedWidgetCount by remember {
+        mutableStateOf(com.floating.clock.widget.ChronosWidgetUpdater.getPinnedWidgetCount(context))
+    }
+    var homeWidgetPillDismissed by remember {
+        mutableStateOf(repository.hasDismissedHomeWidgetPill())
+    }
     var showPermissionBottomSheet by remember { mutableStateOf(false) }
     var showStoreReviewModal by remember { mutableStateOf(false) }
+    var showWidgetRelayModal by remember { mutableStateOf(false) }
+    var showManualWidgetGuide by remember { mutableStateOf(false) }
+    var showCloseAdGuideModal by remember { mutableStateOf(false) }
+    val proStrings = remember(strings.languageCode) { getProSkinStrings(strings.languageCode) }
 
-    // Refresh permission state cleanly whenever returning to foreground
+    // Refresh permission and widget pin state cleanly whenever returning to foreground
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                pinnedWidgetCount = com.floating.clock.widget.ChronosWidgetUpdater.getPinnedWidgetCount(context)
                 val currentPermission = PermissionHelper.hasOverlayPermission(context)
                 if (currentPermission != hasPermission) {
                     hasPermission = currentPermission
@@ -304,6 +387,7 @@ fun MainScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = surfaceColor,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             modifier = Modifier.drawBehind {
                 // 0. Micro-machined 24dp Titanium / Porcelain Dot Grid Texture
                 val stepPx = 24.dp.toPx()
@@ -374,39 +458,27 @@ fun MainScreen(
                     end = Offset(size.width * 0.75f, 1f),
                     strokeWidth = 2.dp.toPx()
                 )
-            },
-            bottomBar = {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding(),
-                    color = surfaceColor
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        BannerAdContainer()
-                    }
-                }
             }
-        ) { paddingValues ->
+        ) { _ ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
                     .displayCutoutPadding()
                     .padding(horizontal = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Top Section - Timezone Header (Screen 15/3 Dark & Screen 8/12 Light)
                 TimezoneHeader(
                     config = masterConfig,
                     ntpState = ntpState,
                     ntpSyncManager = clockManager.ntpSyncManager,
+                    hasEffectivePro = isAdFree,
+                    onProClick = {
+                        triggerHaptic(HapticCue.SUBTLE_TAP)
+                        onNavigateToPro()
+                    },
                     onSyncNtpClick = {
                         if (masterConfig.isNtpSyncEnabled) {
                             triggerHaptic(HapticCue.SUBTLE_TAP)
@@ -416,19 +488,25 @@ fun MainScreen(
                     onSettingsClick = onNavigateToSettings
                 )
 
+                Spacer(modifier = Modifier.weight(1.85f))
+
                 // Central Inset Digital Clock Display Unit
                 HomeClockWidget(
                     config = masterConfig,
                     hasPermission = hasPermission,
                     isActive = isMasterActive,
                     ntpSyncManager = clockManager.ntpSyncManager,
+                    onFullscreenClick = {
+                        triggerHaptic(HapticCue.SUBTLE_TAP)
+                        onLaunchStandby()
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                Spacer(modifier = Modifier.height(14.dp))
+
                 // Direct Grant Notice Banner (Screen 3 / Screen 12) if permission is missing:
-                // Clicking anywhere on the banner or GRANT button jumps directly to system overlay settings.
-                // Fixed-height container keeps HomeClockWidget and TactileFloatingTrigger locked in place
-                // with zero vertical shift when toggling the floating overlay.
+                // Fixed-height slot keeps HomeClockWidget and TactileFloatingTrigger locked in place
                 if (!hasPermission) {
                     DirectGrantBanner(
                         onDirectNavigateToSettings = onRequestPermission
@@ -454,14 +532,62 @@ fun MainScreen(
                                 }
                             )
                         }
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = !isMasterActive && pinnedWidgetCount == 0 && !homeWidgetPillDismissed,
+                            enter = fadeIn(animationSpec = tween(200)),
+                            exit = fadeOut(animationSpec = tween(160))
+                        ) {
+                            val pillBg = if (isDark) Color(0xFF1A1D24).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.95f)
+                            val pillBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFE2E8F0)
+                            val pillTextCol = if (isDark) ChronosOnSurfaceVariant else Color(0xFF475569)
+                            val iconTint = if (isDark) ChronosPrimary else Color(0xFFF97316)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(pillBg)
+                                    .border(1.dp, pillBorder, RoundedCornerShape(50))
+                                    .clickable {
+                                        triggerHaptic(HapticCue.SUBTLE_TAP)
+                                        homeWidgetPillDismissed = true
+                                        repository.markHomeWidgetPillDismissed()
+                                        onNavigateToWidgets()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                com.floating.clock.ui.WidgetGridIcon(tint = iconTint, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = strings.homeWidgetPromptPill,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = pillTextCol,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = iconTint,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
-                // Tactile Circular Power / Floating Trigger (Screen 15 / Screen 3 / Screen 8 / Screen 12)
-                // When unauthorized, clicking START FLOAT triggers the BottomSheet Permission Guidance Modal
+                Spacer(modifier = Modifier.weight(0.35f))
+
+                // Tactile Circular Power / Floating Trigger + aligned helper / Close-Ad row
                 TactileFloatingTrigger(
                     isMasterActive = isMasterActive,
                     hasPermission = hasPermission,
+                    showCloseAdAction = !isLifetimePro && !isTrialActive,
+                    closeAdText = proStrings.homeCloseAdBtn,
+                    onCloseAdClick = {
+                        triggerHaptic(HapticCue.SUBTLE_TAP)
+                        showCloseAdGuideModal = true
+                    },
                     onClick = {
                         if (!hasPermission) {
                             triggerHaptic(HapticCue.SUBTLE_TAP)
@@ -470,7 +596,11 @@ fun MainScreen(
                             if (isMasterActive) {
                                 triggerHaptic(HapticCue.SWITCH_OFF)
                                 clockManager.stopClock(masterConfig.id)
-                                if (!repository.hasShownStoreReviewPrompt()) {
+                                val stopCount = repository.incrementOverlayStopCount()
+                                if (stopCount == 1 && pinnedWidgetCount == 0 && !repository.hasShownWidgetPrompt()) {
+                                    repository.markWidgetPromptShown()
+                                    showWidgetRelayModal = true
+                                } else if (stopCount == 3 && !repository.hasShownStoreReviewPrompt()) {
                                     repository.markStoreReviewPromptShown()
                                     showStoreReviewModal = true
                                 }
@@ -482,8 +612,104 @@ fun MainScreen(
                     }
                 )
 
-                // Bottom Spacing before Banner
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Fixed bottom slot directly inside Column (never pushed off screen, zero shift when ads toggle)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        !isLifetimePro && !isTrialActive -> {
+                            BannerAdContainer()
+                        }
+                        !isLifetimePro && isTrialActive -> {
+                            val trialAccent = if (LocalClockSkin.current == ClockSkin.RACING_CRIMSON) {
+                                Color(0xFFEF4444)
+                            } else if (isDark) {
+                                ChronosEmeraldLaser
+                            } else {
+                                Color(0xFF059669)
+                            }
+                            val upgradeLabel = proStrings.proModalTitle
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 320.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = if (isDark) listOf(
+                                                Color.White.copy(alpha = 0.08f),
+                                                Color.Transparent
+                                            ) else listOf(
+                                                Color(0xFFE2E8F0),
+                                                Color(0xFFCBD5E1)
+                                            )
+                                        )
+                                    )
+                                    .padding(1.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(if (isDark) Color(0xFF111215).copy(alpha = 0.92f) else Color.White)
+                                        .border(
+                                            1.dp,
+                                            if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFE2E8F0),
+                                            RoundedCornerShape(7.dp)
+                                        )
+                                        .clickable {
+                                            triggerHaptic(HapticCue.SUBTLE_TAP)
+                                            onNavigateToPro()
+                                        }
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.5.dp)
+                                                .shadow(6.dp, CircleShape, spotColor = trialAccent)
+                                                .clip(CircleShape)
+                                                .background(trialAccent)
+                                        )
+                                        Text(
+                                            text = "${proStrings.homeTrialBannerPrefix} · ${ProTrialManager.formatCountdown(trialRemainingMs)}",
+                                            fontFamily = JetBrainsMono,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 11.5.sp,
+                                            color = if (isDark) Color(0xFFE5E7EB) else Color(0xFF0F172A),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "$upgradeLabel ›",
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                        color = Color(0xFFFF9F0A),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
 
@@ -509,6 +735,47 @@ fun MainScreen(
                 openAppStoreForReview(context, strings.reviewStoreUnavailableToast)
             }
         )
+
+        // First-stop Desktop Widget BottomSheet (matching StoreReviewBottomSheet / OverlayPermissionBottomSheet)
+        BackHandler(enabled = showWidgetRelayModal) {
+            showWidgetRelayModal = false
+        }
+        WidgetRelayBottomSheet(
+            visible = showWidgetRelayModal,
+            onDismiss = { showWidgetRelayModal = false },
+            onAddToHome = {
+                showWidgetRelayModal = false
+                val sent = com.floating.clock.widget.ChronosWidgetUpdater.requestPinWidget(
+                    context,
+                    com.floating.clock.widget.ChronosWidgetSize.STANDARD
+                )
+                if (sent) {
+                    android.widget.Toast.makeText(
+                        context,
+                        strings.widgetPinSentToast,
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    showManualWidgetGuide = true
+                }
+            }
+        )
+
+        if (showManualWidgetGuide) {
+            com.floating.clock.ui.ManualWidgetGuideDialog(
+                onDismiss = { showManualWidgetGuide = false }
+            )
+        }
+
+        if (showCloseAdGuideModal) {
+            CloseAdFullScreenModal(
+                billingManager = billingManager,
+                onDismiss = { showCloseAdGuideModal = false },
+                onTrialActivated = {
+                    showCloseAdGuideModal = false
+                }
+            )
+        }
     }
 }
 
@@ -517,10 +784,13 @@ fun TimezoneHeader(
     config: ClockConfig,
     ntpState: NtpSyncState,
     ntpSyncManager: NtpTimeSyncManager,
+    hasEffectivePro: Boolean = false,
+    onProClick: () -> Unit = {},
     onSyncNtpClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
     val isDark = LocalIsDarkTheme.current
+    val isRacing = LocalClockSkin.current == ClockSkin.RACING_CRIMSON
     val strings = LocalAppStrings.current
 
     // Synchronized with Settings Timezone Selection (no underscores, spaces used)
@@ -556,7 +826,7 @@ fun TimezoneHeader(
     val pillBg = if (isDark) Color(0xFF141519).copy(alpha = 0.8f) else Color.White.copy(alpha = 0.92f)
     val pillBorder = if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFE2E8F0)
     val pillTextColor = if (isDark) ChronosOnSurface else Color(0xFF1E293B)
-    val dotColor = if (isDark) ChronosSecondary else Color(0xFF10B981)
+    val dotColor = if (isRacing) Color(0xFFEF4444) else if (isDark) ChronosSecondary else Color(0xFF10B981)
 
     val gearShadowColor = if (isDark) Color.Black.copy(alpha = 0.92f) else Color(0xFFB8C1CE).copy(alpha = 0.75f)
     val gearHighlightColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.White
@@ -607,7 +877,7 @@ fun TimezoneHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 12.dp, bottom = 4.dp),
+            .padding(top = 18.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -618,9 +888,11 @@ fun TimezoneHeader(
             // Empty placeholder for balance
             Spacer(modifier = Modifier.size(38.dp))
 
-            // Center Pill
+            // Center Pill (weighted so it NEVER squeezes the circular Settings button)
             Box(
                 modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(horizontal = 8.dp)
                     .shadow(
                         elevation = if (isDark) 0.dp else 3.dp,
                         shape = RoundedCornerShape(9999.dp),
@@ -634,27 +906,27 @@ fun TimezoneHeader(
                         color = pillBorder,
                         shape = RoundedCornerShape(9999.dp)
                     )
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    // Pulsing emerald indicator
+                    // Pulsing indicator dot
                     Box(
-                        modifier = Modifier.size(8.dp),
+                        modifier = Modifier.size(7.5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.5.dp)
                                 .scale(pingScale)
                                 .clip(CircleShape)
                                 .background(dotColor.copy(alpha = pingAlpha))
                         )
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.5.dp)
                                 .clip(CircleShape)
                                 .background(dotColor)
                                 .shadow(6.dp, CircleShape, spotColor = dotColor)
@@ -665,12 +937,52 @@ fun TimezoneHeader(
                         text = pillText,
                         fontFamily = JetBrainsMono,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 11.5.sp,
+                        fontSize = 10.5.sp,
                         color = pillTextColor,
-                        letterSpacing = 1.0.sp,
+                        letterSpacing = 0.5.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+
+                    if (hasEffectivePro) {
+                        val proTextColor = when {
+                            isRacing -> Color(0xFFFCA5A5)
+                            isDark -> Color(0xFF6EE7B7)
+                            else -> Color(0xFF047857)
+                        }
+                        val proBgColor = when {
+                            isRacing -> Color(0xFF450A0A).copy(alpha = 0.72f)
+                            isDark -> Color(0xFF022C22).copy(alpha = 0.72f)
+                            else -> Color(0xFFECFDF5)
+                        }
+                        val proBorderColor = when {
+                            isRacing -> Color(0xFFEF4444).copy(alpha = 0.80f)
+                            isDark -> Color(0xFF34D399).copy(alpha = 0.80f)
+                            else -> Color(0xFF10B981).copy(alpha = 0.75f)
+                        }
+                        // Slim, static pill PRO badge (no breathing animation)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9999.dp))
+                                .background(proBgColor)
+                                .border(0.8.dp, proBorderColor, RoundedCornerShape(9999.dp))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "PRO",
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
+                                color = proTextColor,
+                                letterSpacing = 0.8.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
 
@@ -728,7 +1040,7 @@ fun TimezoneHeader(
             !config.isNtpSyncEnabled -> if (isDark) Color(0xFF6E7380) else Color(0xFF64748B)
             ntpState.status == NtpSyncStatus.SYNCING -> if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
             ntpState.status == NtpSyncStatus.SYNCED || ntpState.hasCachedOffset ->
-                if (isDark) ChronosEmeraldLaser else Color(0xFF059669)
+                if (isRacing) Color(0xFFEF4444) else if (isDark) ChronosEmeraldLaser else Color(0xFF059669)
             else -> if (isDark) Color(0xFF9CA3AF) else Color(0xFF64748B)
         }
 
@@ -925,15 +1237,15 @@ fun DirectGrantBanner(
 
             Spacer(modifier = Modifier.width(10.dp))
 
-            // Sleek translucent glowing GRANT badge
+            // Sleek translucent glowing GRANT badge (0371934ef4584dc4bbc5a1e818746f09)
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(4.dp))
                     .background(grantBadgeBg)
                     .border(
                         width = 1.dp,
                         color = Color(0xFFF59E0B).copy(alpha = 0.42f),
-                        shape = RoundedCornerShape(5.dp)
+                        shape = RoundedCornerShape(4.dp)
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -943,7 +1255,7 @@ fun DirectGrantBanner(
                             onDirectNavigateToSettings()
                         }
                     )
-                    .padding(horizontal = 10.dp, vertical = 5.5.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -951,8 +1263,11 @@ fun DirectGrantBanner(
                     fontFamily = JetBrainsMono,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     color = grantBadgeText,
-                    letterSpacing = 1.sp
+                    letterSpacing = 0.8.sp,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -1037,6 +1352,9 @@ fun OverlayQuickLockPill(
 fun TactileFloatingTrigger(
     isMasterActive: Boolean,
     hasPermission: Boolean,
+    showCloseAdAction: Boolean = false,
+    closeAdText: String = "",
+    onCloseAdClick: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -1116,18 +1434,23 @@ fun TactileFloatingTrigger(
         Color.White.copy(alpha = if (depressed) 0.65f else 0.98f)
     }
 
+    val isRacing = LocalClockSkin.current == ClockSkin.RACING_CRIMSON
     val tier1Colors = when {
+        isRacing -> listOf(Color(0xFFFFFFFF), Color(0xFFE6E9EF), Color(0xFFD0D5DF))
         isDark && isMasterActive -> listOf(Color(0xFF22362A), Color(0xFF132219), Color(0xFF0B140E))
         isDark -> listOf(Color(0xFF2E323C), Color(0xFF18191E), Color(0xFF0E0F13))
         isMasterActive -> listOf(Color(0xFFECFDF5), Color(0xFFD1FAE5), Color(0xFFA7F3D0))
         else -> listOf(Color(0xFFFFFFFF), Color(0xFFE6EAF0), Color(0xFFD5DCE6))
     }
 
+    val activeAccent = if (isRacing) Color(0xFFEF4444) else ChronosEmeraldLaser
     val tier1BorderColors = when {
         isMasterActive -> listOf(
-            ChronosEmeraldLaser.copy(alpha = 0.85f * activeLaserGlow),
-            ChronosEmeraldLaser.copy(alpha = 0.25f),
-            if (isDark) Color.Black.copy(alpha = 0.70f) else Color(0xFF059669).copy(alpha = 0.35f)
+            activeAccent.copy(alpha = 0.85f * activeLaserGlow),
+            activeAccent.copy(alpha = 0.25f),
+            if (isRacing) Color.Black.copy(alpha = 0.70f)
+            else if (isDark) Color.Black.copy(alpha = 0.70f)
+            else Color(0xFF059669).copy(alpha = 0.35f)
         )
         isDark -> listOf(
             Color.White.copy(alpha = 0.22f),
@@ -1148,6 +1471,7 @@ fun TactileFloatingTrigger(
     }
 
     val tier3Colors = when {
+        isRacing && isMasterActive -> listOf(Color(0xFF281216), Color(0xFF180B0D))
         isDark && isMasterActive -> listOf(Color(0xFF1D2F25), Color(0xFF111C16))
         isDark && depressed -> listOf(Color(0xFF14161B), Color(0xFF1C1E24))
         isDark -> listOf(Color(0xFF262932), Color(0xFF15161A))
@@ -1165,7 +1489,7 @@ fun TactileFloatingTrigger(
             modifier = Modifier.size(236.dp),
             contentAlignment = Alignment.Center
         ) {
-            // Active Ambient Emerald Bloom Halo across the Stage
+            // Active Ambient Bloom Halo OR Standby Subtle White Breathing Halo (9fcd6b06)
             if (isMasterActive) {
                 androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
                     val center = Offset(size.width / 2f, size.height / 2f)
@@ -1175,14 +1499,34 @@ fun TactileFloatingTrigger(
                         val bloomPaint = android.graphics.Paint().apply {
                             isAntiAlias = true
                             color = android.graphics.Color.argb(
-                                ((if (isDark) 0.38f else 0.28f) * activeLaserGlow * 255).toInt().coerceIn(0, 255),
-                                16,
-                                185,
-                                129
+                                ((if (isDark) 0.40f else 0.28f) * activeLaserGlow * 255).toInt().coerceIn(0, 255),
+                                if (isRacing) 239 else 16,
+                                if (isRacing) 68 else 185,
+                                if (isRacing) 68 else 129
                             )
-                            maskFilter = BlurMaskFilter(26.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
+                            maskFilter = BlurMaskFilter(28.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
                         }
                         native.drawCircle(center.x, center.y, buttonRadius, bloomPaint)
+                    }
+                }
+            } else if (isDark) {
+                // Soft white standby breathing halo matching Stitch standbyBreathing
+                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val buttonRadius = 96.dp.toPx()
+                    drawIntoCanvas { canvas ->
+                        val native = canvas.nativeCanvas
+                        val breatheFactor = ((standbyPulseAlpha - 0.65f) / 0.30f).coerceIn(0f, 1f)
+                        val haloAlpha = (if (isRacing) 0.04f + 0.10f * breatheFactor else 0.02f + 0.05f * breatheFactor)
+                        val haloPaint = android.graphics.Paint().apply {
+                            isAntiAlias = true
+                            color = android.graphics.Color.argb(
+                                (haloAlpha * 255).toInt().coerceIn(0, 255),
+                                255, 255, 255
+                            )
+                            maskFilter = BlurMaskFilter(22.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
+                        }
+                        native.drawCircle(center.x, center.y, buttonRadius, haloPaint)
                     }
                 }
             }
@@ -1319,9 +1663,9 @@ fun TactileFloatingTrigger(
                                             strokeWidth = 6.dp.toPx()
                                             color = android.graphics.Color.argb(
                                                 (0.60f * activeLaserGlow * 255).toInt().coerceIn(0, 255),
-                                                16,
-                                                185,
-                                                129
+                                                if (isRacing) 239 else 16,
+                                                if (isRacing) 68 else 185,
+                                                if (isRacing) 68 else 129
                                             )
                                             maskFilter = BlurMaskFilter(16.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
                                         }
@@ -1334,29 +1678,34 @@ fun TactileFloatingTrigger(
                                             strokeWidth = 3.dp.toPx()
                                             color = android.graphics.Color.argb(
                                                 (0.85f * activeLaserGlow * 255).toInt().coerceIn(0, 255),
-                                                52,
-                                                211,
-                                                153
+                                                if (isRacing) 248 else 52,
+                                                if (isRacing) 113 else 211,
+                                                if (isRacing) 113 else 153
                                             )
                                             maskFilter = BlurMaskFilter(6.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
                                         }
                                         native.drawCircle(center.x, center.y, ringRadius, edgeGlowPaint)
                                     }
 
-                                    // Crisp bright mint/emerald neon core ring
+                                    // Crisp bright neon core ring
                                     drawCircle(
-                                        color = if (isDark) Color(0xFFD1FAE5) else Color(0xFF10B981),
+                                        color = when {
+                                            isRacing -> Color(0xFFFCA5A5)
+                                            isDark -> Color(0xFFD1FAE5)
+                                            else -> Color(0xFF10B981)
+                                        },
                                         radius = ringRadius,
                                         style = Stroke(width = 1.8.dp.toPx())
                                     )
 
                                     // Soft inner radial glow fill
+                                    val innerGlow = if (isRacing) Color(0xFFEF4444) else Color(0xFF10B981)
                                     drawCircle(
                                         brush = Brush.radialGradient(
                                             colors = listOf(
                                                 Color.Transparent,
-                                                Color(0xFF10B981).copy(alpha = 0.08f * activeLaserGlow),
-                                                Color(0xFF10B981).copy(alpha = 0.22f * activeLaserGlow)
+                                                innerGlow.copy(alpha = 0.08f * activeLaserGlow),
+                                                innerGlow.copy(alpha = 0.22f * activeLaserGlow)
                                             ),
                                             center = center,
                                             radius = ringRadius
@@ -1380,18 +1729,21 @@ fun TactileFloatingTrigger(
 
                         // Core Glyph & Labels
                         val powerTint = when {
+                            isMasterActive && isRacing -> Color(0xFFEF4444)
                             isMasterActive && isDark -> ChronosEmeraldLaser
                             isMasterActive -> Color(0xFF10B981)
                             isDark -> Color(0xFFA6ACB8).copy(alpha = standbyPulseAlpha)
                             else -> Color(0xFF475569).copy(alpha = standbyPulseAlpha)
                         }
                         val mainCaptionColor = when {
+                            isMasterActive && isRacing -> Color(0xFFE5E7EB)
                             isMasterActive && isDark -> ChronosEmeraldLaser
                             isMasterActive -> Color(0xFF059669)
                             isDark -> Color(0xFFE5E7EB)
                             else -> Color(0xFF1E293B)
                         }
                         val subCaptionColor = when {
+                            isMasterActive && isRacing -> Color(0xFFFCA5A5).copy(alpha = 0.85f)
                             isMasterActive && isDark -> ChronosEmeraldLaser.copy(alpha = 0.85f)
                             isMasterActive -> Color(0xFF059669).copy(alpha = 0.85f)
                             isDark -> Color(0xFF8A909E)
@@ -1403,17 +1755,20 @@ fun TactileFloatingTrigger(
                             verticalArrangement = Arrangement.Center,
                             modifier = Modifier.padding(horizontal = 8.dp)
                         ) {
-                            // Power Glyph Icon
+                            // Power Glyph Icon (zero green when Racing Crimson)
                             PowerIcon(
                                 tint = powerTint,
                                 isGlowing = isMasterActive,
                                 glowAlpha = activeLaserGlow,
+                                outerGlowColor = if (isRacing) Color(0xFFFF3B30) else Color(0xFF00F2FE),
+                                innerGlowColor = if (isRacing) Color(0xFFEF4444) else Color(0xFF10B981),
+                                coreGlowColor = if (isRacing) Color(0xFFFFE4E6) else Color(0xFFE6FFF5),
                                 modifier = Modifier.size(44.dp)
                             )
 
                             Spacer(modifier = Modifier.height(4.dp))
 
-                            // Tactile Status Caption
+                            // Tactile Status Caption (neutral white on Racing Crimson active state)
                             Text(
                                 text = if (isMasterActive) strings.stopFloat else strings.startFloat,
                                 fontFamily = FontFamily.SansSerif,
@@ -1424,7 +1779,7 @@ fun TactileFloatingTrigger(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = androidx.compose.ui.text.TextStyle(
-                                    shadow = if (isMasterActive && isDark) {
+                                    shadow = if (isMasterActive && isDark && !isRacing) {
                                         androidx.compose.ui.graphics.Shadow(
                                             color = ChronosEmeraldLaser.copy(alpha = 0.85f * activeLaserGlow),
                                             blurRadius = 14f
@@ -1449,55 +1804,71 @@ fun TactileFloatingTrigger(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-        // Bottom Helper Warning / Status Prompt (Screen 3 / Screen 15 Dark & Screen 8 / Screen 12 Light)
-        if (!hasPermission) {
+        // Bottom Helper Warning / Status Prompt + Optional Right-Aligned Close-Ad Action (9cd7454b)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 320.dp)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (showCloseAdAction) Arrangement.SpaceBetween else Arrangement.Center
+        ) {
+            val statusDotColor = when {
+                !hasPermission -> (if (isDark) Color(0xFFFBBF24) else Color(0xFFF59E0B)).copy(alpha = warningDotPulse)
+                isMasterActive && isRacing -> Color(0xFFEF4444)
+                isMasterActive && isDark -> ChronosEmeraldLaser
+                isMasterActive -> Color(0xFF10B981)
+                isDark -> Color(0xFF525660)
+                else -> Color(0xFF94A3B8)
+            }
+            val statusText = when {
+                !hasPermission -> strings.promptGrantPermission
+                isMasterActive -> strings.promptOverlayActive
+                else -> strings.promptTapToEnable
+            }
+            val statusTextColor = when {
+                !hasPermission -> if (isDark) Color(0xFFFCD34D).copy(alpha = 0.90f) else Color(0xFFB45309)
+                isMasterActive -> if (isDark) Color(0xFFD1D5DB) else Color(0xFF334155)
+                else -> if (isDark) Color(0xFF8A909E) else Color(0xFF64748B)
+            }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 8.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = if (showCloseAdAction) Modifier.weight(1f) else Modifier
             ) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(6.5.dp)
                         .clip(CircleShape)
-                        .background((if (isDark) Color(0xFFFBBF24) else Color(0xFFF59E0B)).copy(alpha = warningDotPulse))
-                        .shadow(8.dp, CircleShape, spotColor = Color(0xFFF59E0B))
+                        .background(statusDotColor)
                 )
                 Text(
-                    text = strings.promptGrantPermission,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = if (isDark) Color(0xFFFCD34D).copy(alpha = 0.90f) else Color(0xFFB45309),
+                    text = statusText,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = statusTextColor,
                     letterSpacing = 0.2.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        } else {
-            val activePromptColor = if (isDark) Color(0xFFD1D5DB) else Color(0xFF334155)
-            val standbyPromptColor = if (isDark) Color(0xFF8A909E) else Color(0xFF64748B)
-            val standbyDotColor = if (isDark) Color(0xFF525660) else Color(0xFF94A3B8)
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(horizontal = 8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(if (isMasterActive) (if (isDark) ChronosEmeraldLaser else Color(0xFF10B981)) else standbyDotColor)
-                )
+            if (showCloseAdAction) {
+                Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = if (isMasterActive) strings.promptOverlayActive else strings.promptTapToEnable,
-                    fontSize = 12.sp,
-                    color = if (isMasterActive) activePromptColor else standbyPromptColor,
-                    letterSpacing = 0.3.sp,
+                    text = "$closeAdText ×",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isDark) Color.White.copy(alpha = 0.62f) else Color(0xFF64748B),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onCloseAdClick() }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
             }
         }
@@ -2203,5 +2574,780 @@ private fun openAppStoreForReview(context: Context, unavailableToast: String) {
     }
     if (runCatching { context.startActivity(webIntent) }.isFailure) {
         Toast.makeText(context, unavailableToast, Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+fun WidgetRelayBottomSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onAddToHome: () -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    val strings = LocalAppStrings.current
+    val triggerHaptic = rememberChronosHaptic(LocalHapticEnabled.current)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = tween(280)),
+            exit = fadeOut(animationSpec = tween(240)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (isDark) 0.76f else 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = tween(350, easing = FastOutSlowInEasing)
+            ),
+            exit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(260, easing = FastOutSlowInEasing)
+            ),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            val btnInteraction = remember { MutableInteractionSource() }
+            val isPressed by btnInteraction.collectIsPressedAsState()
+            val btnScale by animateFloatAsState(
+                targetValue = if (isPressed) 0.98f else 1f,
+                animationSpec = tween(120),
+                label = "widget_btn_scale"
+            )
+
+            val panelBrush = if (isDark) {
+                Brush.verticalGradient(colors = listOf(Color(0xFF1A1C22), Color(0xFF121317)))
+            } else {
+                Brush.verticalGradient(colors = listOf(Color(0xFFFFFFFF), Color(0xFFF4F6FA)))
+            }
+            val panelBorderBrush = if (isDark) {
+                Brush.verticalGradient(colors = listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.02f)))
+            } else {
+                Brush.verticalGradient(colors = listOf(Color.White, Color(0xFFE2E8F0)))
+            }
+            val handleColor = if (isDark) Color(0xFF52525B).copy(alpha = 0.7f) else Color(0xFFCBD5E1)
+            val badgeOuterBrush = if (isDark) {
+                Brush.verticalGradient(colors = listOf(Color(0xFF2A2D36), Color(0xFF15171D)))
+            } else {
+                Brush.verticalGradient(colors = listOf(Color(0xFFFFFFFF), Color(0xFFF1F5F9)))
+            }
+            val accentColor = if (isDark) ChronosPrimary else Color(0xFFF97316)
+            val badgeInnerBg = if (isDark) Color(0xFF261D12) else Color(0xFFFFF7ED)
+            val titleColor = if (isDark) Color(0xFFF3F4F6) else Color(0xFF0F172A)
+            val descColor = if (isDark) Color(0xFF9CA3AF) else Color(0xFF64748B)
+            val emeraldColor = if (isDark) ChronosEmeraldLaser else Color(0xFF059669)
+
+            // Mini desktop widget preview palette
+            val chassisBrush = if (isDark) {
+                Brush.linearGradient(listOf(Color(0xFF2D3340), Color(0xFF1D2028), Color(0xFF101217)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFF4F7FB), Color(0xFFE4E9F1), Color(0xFFD2DBE7)))
+            }
+            val chassisBorder = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF9AA8BC)
+            val screenBrush = if (isDark) {
+                Brush.linearGradient(listOf(Color(0xFF07080B), Color(0xFF0E1014), Color(0xFF15171E)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFD9E0EC), Color(0xFFE3E9F2), Color(0xFFECF1F8)))
+            }
+            val screenBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFB8C4D4)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = 32.dp,
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                        spotColor = Color.Black
+                    )
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .background(brush = panelBrush)
+                    .border(
+                        width = 1.dp,
+                        brush = panelBorderBrush,
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .navigationBarsPadding()
+                    .padding(top = 12.dp, bottom = 28.dp, start = 24.dp, end = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(handleColor)
+                        .clickable(onClick = onDismiss)
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .neumorphicRectShadow(
+                            cornerRadius = 16.dp,
+                            shadowColor = if (isDark) Color.Black.copy(alpha = 0.85f) else accentColor.copy(alpha = 0.22f),
+                            highlightColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White,
+                            offsetY = 8.dp,
+                            blurRadius = 20.dp
+                        )
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(brush = badgeOuterBrush)
+                        .border(
+                            width = 1.dp,
+                            color = accentColor.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .padding(2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(badgeInnerBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        com.floating.clock.ui.WidgetGridIcon(
+                            tint = accentColor,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = strings.widgetModalTitle,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    color = titleColor,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = strings.widgetModalDesc,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = descColor,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Mini Desktop Widget Schematic Preview
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isDark) Color(0xFF0C0D11) else Color(0xFFEAEFF6))
+                        .border(
+                            1.dp,
+                            if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFD5DCE6),
+                            RoundedCornerShape(14.dp)
+                        )
+                        .padding(vertical = 14.dp, horizontal = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.84f)
+                            .shadow(
+                                elevation = if (isDark) 10.dp else 5.dp,
+                                shape = RoundedCornerShape(16.dp),
+                                spotColor = Color.Black.copy(alpha = 0.3f)
+                            )
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(chassisBrush)
+                            .border(1.dp, chassisBorder, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF10B981))
+                                    )
+                                    Text(
+                                        text = "NTP ±13ms",
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 8.5.sp,
+                                        color = emeraldColor
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 20.dp, height = 15.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(if (isDark) Color(0xFF232833) else Color(0xFFEEF2F8))
+                                            .border(
+                                                1.dp,
+                                                if (isDark) Color.White.copy(alpha = 0.18f) else Color(0xFFAAB7C9),
+                                                RoundedCornerShape(4.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_widget_ntp_sync),
+                                            contentDescription = null,
+                                            tint = if (isDark) Color(0xFFD1D5DB) else Color(0xFF334155),
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 20.dp, height = 15.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(if (isDark) Color(0xFF232833) else Color(0xFFEEF2F8))
+                                            .border(
+                                                1.dp,
+                                                if (isDark) Color.White.copy(alpha = 0.18f) else Color(0xFFAAB7C9),
+                                                RoundedCornerShape(4.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_widget_float_launch),
+                                            contentDescription = null,
+                                            tint = if (isDark) Color(0xFFD1D5DB) else Color(0xFF334155),
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(screenBrush)
+                                    .border(1.dp, screenBorder, RoundedCornerShape(10.dp))
+                                    .padding(vertical = 8.dp, horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.Bottom) {
+                                    Text(
+                                        text = "12:00:00",
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 22.sp,
+                                        color = if (isDark) Color(0xFFF9FAFB) else Color(0xFF0F172A)
+                                    )
+                                    Text(
+                                        text = ".00",
+                                        fontFamily = JetBrainsMono,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = emeraldColor,
+                                        modifier = Modifier.padding(bottom = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .scale(btnScale)
+                        .neumorphicRectShadow(
+                            cornerRadius = 12.dp,
+                            shadowColor = accentColor.copy(alpha = 0.35f),
+                            highlightColor = Color.White.copy(alpha = 0.15f),
+                            offsetY = 4.dp,
+                            blurRadius = 16.dp
+                        )
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            brush = Brush.horizontalGradient(
+                                colors = if (isDark) {
+                                    listOf(ChronosPrimary, ChronosPrimaryContainer)
+                                } else {
+                                    listOf(Color(0xFFF97316), Color(0xFFFB923C))
+                                }
+                            )
+                        )
+                        .clickable(
+                            interactionSource = btnInteraction,
+                            indication = null,
+                            onClick = {
+                                triggerHaptic(HapticCue.SWITCH_ON)
+                                onAddToHome()
+                            }
+                        )
+                        .padding(vertical = 14.dp, horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = strings.widgetModalActionBtn,
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = if (isDark) Color(0xFF0A0A0A) else Color.White,
+                            letterSpacing = 1.sp
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = if (isDark) Color(0xFF0A0A0A) else Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            triggerHaptic(HapticCue.SUBTLE_TAP)
+                            onDismiss()
+                        }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = strings.reviewModalLaterBtn,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = descColor
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CloseAdFullScreenModal(
+    billingManager: BillingManager,
+    onDismiss: () -> Unit,
+    onTrialActivated: () -> Unit
+) {
+    val isDark = LocalIsDarkTheme.current
+    val strings = LocalAppStrings.current
+    val proStrings = remember(strings.languageCode) { getProSkinStrings(strings.languageCode) }
+    val hapticEnabled = LocalHapticEnabled.current
+    val triggerHaptic = rememberChronosHaptic(hapticEnabled)
+    val context = LocalContext.current
+    val activity = context as? android.app.Activity
+    val trialManager = remember { ProTrialManager.getInstance(context) }
+    val rewardedAdManager = remember { RewardedAdManager.getInstance(context) }
+    val formattedPrice by billingManager.formattedPrice.collectAsState()
+    val isProductReady by billingManager.isProductReady.collectAsState()
+    var isLoadingVideo by remember { mutableStateOf(false) }
+
+    val pageBg = if (isDark) Color(0xFF121316) else ChronosLightSettingsSurface
+    val cardBg = if (isDark) Color(0xFF1B1B1F) else Color.White
+    val wellBg = if (isDark) {
+        Brush.verticalGradient(listOf(Color(0xFF0A0B0E), Color(0xFF14161B)))
+    } else {
+        Brush.verticalGradient(listOf(Color(0xFFEEF2F7), Color(0xFFF8FAFC)))
+    }
+    val wellBorder = if (isDark) {
+        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.92f), Color.White.copy(alpha = 0.08f)))
+    } else {
+        Brush.verticalGradient(listOf(Color(0xFFCBD5E1), Color.White))
+    }
+    val titleCol = if (isDark) Color(0xFFE3E2E6) else Color(0xFF0F172A)
+    val subCol = if (isDark) Color(0xFFDAC3AD).copy(alpha = 0.88f) else Color(0xFF475569)
+    val amberCol = Color(0xFFFF9F0A)
+    val onAmberDark = Color(0xFF2B1700)
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(pageBg)
+                .systemBarsPadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Top Header: Title + Solid Amber PRO Pill on Left, Tactile Circular Close on Right (da9dc534)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = proStrings.homeCloseAdBtn,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = titleCol,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        com.floating.clock.ui.ChronosAmberProBadge(cornerRadius = 9999.dp, hero = true)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .neumorphicCircularShadow(
+                                shadowColor = if (isDark) Color.Black.copy(alpha = 0.82f) else Color(0xFF94A3B8).copy(alpha = 0.36f),
+                                highlightColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.92f),
+                                contactShadowColor = if (isDark) Color.Black.copy(alpha = 0.90f) else Color(0xFF64748B).copy(alpha = 0.22f),
+                                offsetX = 2.dp,
+                                offsetY = 4.dp,
+                                blurRadius = 10.dp,
+                                highlightBlur = 6.dp
+                            )
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    if (isDark) listOf(Color(0xFF2E3036), Color(0xFF1A1B1F))
+                                    else listOf(Color.White, Color(0xFFE6EBF2))
+                                )
+                            )
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    if (isDark) listOf(Color.White.copy(alpha = 0.18f), Color.Black.copy(alpha = 0.65f))
+                                    else listOf(Color.White, Color(0xFFCBD5E1))
+                                ),
+                                CircleShape
+                            )
+                            .clickable { onDismiss() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = if (isDark) Color(0xFFDAC3AD) else Color(0xFF475569),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Center Recessed Hardware Well with 4 Corner Torx Screws & Sapphire Glaze (da9dc534)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .padding(vertical = 16.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(wellBg)
+                        .border(1.2.dp, wellBorder, RoundedCornerShape(14.dp))
+                ) {
+                    // Subtle diagonal sapphire glass glaze
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = if (isDark) 0.045f else 0.45f),
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = if (isDark) 0.02f else 0.15f)
+                                    ),
+                                    start = Offset.Zero,
+                                    end = Offset.Infinite
+                                )
+                            )
+                    )
+
+                    // 4 Corner Sunken Torx Screws
+                    val screwColor = if (isDark) Color(0xFF2C2E33) else Color(0xFFCBD5E1)
+                    val screwCore = if (isDark) Color(0xFF0A0B0D) else Color(0xFF94A3B8)
+                    listOf(
+                        Alignment.TopStart,
+                        Alignment.TopEnd,
+                        Alignment.BottomStart,
+                        Alignment.BottomEnd
+                    ).forEach { align ->
+                        Box(
+                            modifier = Modifier
+                                .align(align)
+                                .padding(12.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(screwColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(screwCore)
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 26.dp)
+                    ) {
+                        Text(
+                            text = proStrings.closeAdModalTitle,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = titleCol
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = proStrings.closeAdModalDesc,
+                            fontSize = 13.5.sp,
+                            lineHeight = 20.sp,
+                            color = subCol
+                        )
+
+                        Spacer(modifier = Modifier.height(18.dp))
+                        HorizontalDivider(
+                            color = if (isDark) Color(0xFF343538).copy(alpha = 0.65f) else Color(0xFFE2E8F0)
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        val benefits = listOf(
+                            strings.removeAdsBenefit1 to strings.removeAdsBenefit1Desc,
+                            strings.removeAdsBenefit2 to strings.removeAdsBenefit2Desc,
+                            strings.removeAdsBenefit3 to strings.removeAdsBenefit3Desc
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            benefits.forEach { (bTitle, bSub) ->
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 2.dp)
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isDark) Color(0xFF292A2D) else Color(0xFFFFF7ED))
+                                            .border(1.dp, amberCol.copy(alpha = 0.45f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = amberCol,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = bTitle,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = titleCol
+                                        )
+                                        Text(
+                                            text = bSub,
+                                            fontSize = 11.5.sp,
+                                            color = subCol.copy(alpha = 0.78f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Action Area (da9dc534): 3D Orange-Yellow Primary PRO CTA + Secondary Video CTA + Restore
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    val buyLabel = if (isProductReady && !formattedPrice.isNullOrBlank()) {
+                        "${proStrings.skinPreviewBuyProBtn} · $formattedPrice"
+                    } else {
+                        proStrings.skinPreviewBuyProBtn
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .neumorphicRectShadow(
+                                cornerRadius = 12.dp,
+                                shadowColor = amberCol.copy(alpha = if (isDark) 0.28f else 0.20f),
+                                highlightColor = Color.Transparent,
+                                contactShadowColor = amberCol.copy(alpha = 0.14f),
+                                offsetY = 3.dp,
+                                blurRadius = 12.dp
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xFFFFB84D), Color(0xFFFF9F0A), Color(0xFFD97E00))
+                                )
+                            )
+                            .border(
+                                1.dp,
+                                Color(0xFFD98200).copy(alpha = 0.65f),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable {
+                                triggerHaptic(HapticCue.SWITCH_ON)
+                                if (activity != null) {
+                                    billingManager.launchRemoveAdsPurchase(activity)
+                                }
+                            }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .align(Alignment.TopCenter)
+                                .background(Color.White.copy(alpha = 0.50f))
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 13.dp, horizontal = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = buyLabel,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.5.sp,
+                                color = onAmberDark
+                            )
+                            Text(
+                                text = strings.removeAdsSubtitle,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF673D00)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .neumorphicRectShadow(
+                                cornerRadius = 12.dp,
+                                shadowColor = if (isDark) Color.Black.copy(alpha = 0.75f) else Color(0xFF94A3B8).copy(alpha = 0.30f),
+                                highlightColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.White,
+                                contactShadowColor = if (isDark) Color.Black.copy(alpha = 0.85f) else Color(0xFF64748B).copy(alpha = 0.18f),
+                                offsetY = 5.dp,
+                                blurRadius = 12.dp
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.verticalGradient(
+                                    if (isDark) listOf(Color(0xFF2D2E34), Color(0xFF1D1E22))
+                                    else listOf(Color.White, Color(0xFFF1F5F9))
+                                )
+                            )
+                            .border(
+                                1.dp,
+                                if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFD5DCE6),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable(enabled = !isLoadingVideo) {
+                                triggerHaptic(HapticCue.SUBTLE_TAP)
+                                if (activity != null) {
+                                    isLoadingVideo = true
+                                    rewardedAdManager.showRewardedAd(
+                                        activity = activity,
+                                        onRewardEarned = {
+                                            isLoadingVideo = false
+                                            trialManager.grantTrial24Hours()
+                                            Toast.makeText(context, proStrings.proTrialUnlockedToast, Toast.LENGTH_SHORT).show()
+                                            onTrialActivated()
+                                        },
+                                        onAdUnavailable = {
+                                            isLoadingVideo = false
+                                            Toast.makeText(context, proStrings.proTrialAdUnavailable, Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+                            }
+                            .padding(vertical = 12.dp, horizontal = 14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                        ) {
+                            com.floating.clock.ui.VideoTrialBadgeIcon(isDark = isDark)
+                            Column(horizontalAlignment = Alignment.Start) {
+                                Text(
+                                    text = if (isLoadingVideo) proStrings.proTrialLoadingAd else proStrings.skinPreviewWatchVideoBtn,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp,
+                                    color = titleCol,
+                                    maxLines = 2
+                                )
+                                Text(
+                                    text = proStrings.proTrialWatchSub,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    color = subCol.copy(alpha = 0.82f),
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = strings.removeAdsRestoreBtn,
+                        fontSize = 11.5.sp,
+                        color = subCol.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                triggerHaptic(HapticCue.SUBTLE_TAP)
+                                billingManager.restorePurchases(userInitiated = true)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
     }
 }

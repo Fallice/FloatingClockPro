@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Relógio Flutuante</string>
+    <string name="tile_label">Relógio Flutuante</string>
+    <string name="widget_label_compact">Relógio Flutuante · Mini (2×1)</string>
+    <string name="widget_label_standard">Relógio Flutuante · Padrão (3×2)</string>
+    <string name="widget_label_large">Relógio Flutuante · Largo (4×2)</string>
+    <string name="widget_description_compact">Widget compacto com atalho para o relógio flutuante</string>
+    <string name="widget_description_standard">Widget com suporte a tema, fuso horário e sincronia NTP</string>
+    <string name="widget_description_large">Widget amplo com data, fuso horário e sincronia NTP</string>
+</resources>

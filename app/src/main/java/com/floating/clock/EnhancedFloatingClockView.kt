@@ -1,8 +1,10 @@
 package com.floating.clock
 
+import android.animation.ValueAnimator
 import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
+import android.view.animation.DecelerateInterpolator
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
@@ -32,11 +34,13 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
 import com.floating.clock.data.ClockConfig
+import com.floating.clock.data.ClockSkin
 import com.floating.clock.ui.HapticCue
 import com.floating.clock.ui.performChronosHaptic
 import com.floating.clock.ui.theme.getAppStrings
+import com.floating.clock.ui.theme.hasEffectiveProAccess
 import com.floating.clock.ui.theme.isSystemDarkMode
-import com.floating.clock.ui.theme.resolveIsDarkTheme
+import com.floating.clock.ui.theme.resolveEffectiveClockSkin
 import java.util.*
 import kotlin.math.abs
 
@@ -373,7 +377,8 @@ class FloatingChassisContainer(
 class GlowingEmeraldDotView(
     context: Context,
     scaleFactor: Float = 1.0f,
-    private var isLocked: Boolean = false
+    private var isLocked: Boolean = false,
+    private var isRacing: Boolean = false
 ) : View(context) {
     private val density = context.resources.displayMetrics.density * scaleFactor
     private val boxSize = (density * 14f).toInt()
@@ -395,11 +400,23 @@ class GlowingEmeraldDotView(
         }
     }
 
+    fun setRacingTheme(racing: Boolean) {
+        if (isRacing != racing) {
+            isRacing = racing
+            applyStateColors()
+            invalidate()
+        }
+    }
+
     private fun applyStateColors() {
         if (isLocked) {
             haloPaint.color = Color.argb(175, 245, 158, 11)
             corePaint.color = Color.parseColor("#F59E0B")
             specularPaint.color = Color.parseColor("#FEF3C7")
+        } else if (isRacing) {
+            haloPaint.color = Color.argb(175, 239, 68, 68)
+            corePaint.color = Color.parseColor("#EF4444")
+            specularPaint.color = Color.parseColor("#FECACA")
         } else {
             haloPaint.color = Color.argb(175, 16, 185, 129)
             corePaint.color = Color.parseColor("#10B981")
@@ -626,9 +643,22 @@ class FloatingRecessedScreenView(
         applyTextThemePaints()
     }
 
+    private var isRacing: Boolean = false
+
     fun setDarkTheme(dark: Boolean) {
         if (isDark != dark) {
             isDark = dark
+            applyTextThemePaints()
+            if (width > 0 && height > 0) {
+                rebuildBezelBitmap(width, height)
+            }
+            invalidate()
+        }
+    }
+
+    fun setRacingTheme(racing: Boolean) {
+        if (isRacing != racing) {
+            isRacing = racing
             applyTextThemePaints()
             if (width > 0 && height > 0) {
                 rebuildBezelBitmap(width, height)
@@ -643,9 +673,15 @@ class FloatingRecessedScreenView(
             hmsPaint.color = Color.WHITE
             hmsPaint.setShadowLayer(density * 3.5f, 0f, density * 2f, Color.argb(215, 0, 0, 0))
             dotPaint.color = Color.parseColor("#717682")
-            msPaint.color = Color.parseColor("#34D399")
-            msPaint.setShadowLayer(density * 6f, 0f, 0f, Color.argb(190, 16, 185, 129))
-            amPmPaint.color = Color.parseColor("#34D399")
+            if (isRacing) {
+                msPaint.color = Color.parseColor("#EF4444")
+                msPaint.setShadowLayer(density * 6f, 0f, 0f, Color.argb(190, 239, 68, 68))
+                amPmPaint.color = Color.parseColor("#EF4444")
+            } else {
+                msPaint.color = Color.parseColor("#34D399")
+                msPaint.setShadowLayer(density * 6f, 0f, 0f, Color.argb(190, 16, 185, 129))
+                amPmPaint.color = Color.parseColor("#34D399")
+            }
         } else {
             ghostPaint.color = Color.argb(14, 15, 23, 42)
             hmsPaint.color = Color.parseColor("#0F172A")
@@ -716,6 +752,25 @@ class FloatingRecessedScreenView(
                 )
             }
             canvas.drawRoundRect(rect, cr, cr, bgPaint)
+
+            // 1b. Subtle 12dp micro-grid inside recessed screen for Racing Crimson (9fcd6b06)
+            if (isRacing && isDark) {
+                val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(9, 255, 255, 255)
+                    strokeWidth = density * 0.6f
+                }
+                val step = density * 12f
+                var gx = step
+                while (gx < wf) {
+                    canvas.drawLine(gx, 0f, gx, hf, gridPaint)
+                    gx += step
+                }
+                var gy = step
+                while (gy < hf) {
+                    canvas.drawLine(0f, gy, wf, gy, gridPaint)
+                    gy += step
+                }
+            }
 
             // 2. Upper 46% Subtle Optical Glass Reflection inside Recessed Cavity
             val glassH = hf * 0.46f
@@ -885,7 +940,7 @@ class EnhancedFloatingClockView(
     private val context: Context,
     private var config: ClockConfig,
     private val ntpSyncManager: NtpTimeSyncManager = NtpTimeSyncManager.getInstance(context),
-    private val onPositionChanged: ((Int, Int) -> Unit)? = null,
+    private val onPositionChanged: ((Int, Int, Boolean) -> Unit)? = null,
     private val onCloseCallback: (() -> Unit)? = null
 ) {
     private var windowManager: WindowManager? = null
@@ -910,6 +965,14 @@ class EnhancedFloatingClockView(
     private var isDragging = false
     private var touchDownTime = 0L
     private var lastUpdateTime = 0L
+    private var snapAnimator: ValueAnimator? = null
+    private val reusableCalendar: Calendar by lazy { Calendar.getInstance() }
+    private var lastFormattedSecondEpoch = Long.MIN_VALUE
+    private var lastFormattedTzId: String = ""
+    private var lastFormatted24h: Boolean = true
+    private var cachedHms: String = "00:00:00"
+    private var cachedAmPm: String = ""
+    private var lastCentisecond: Int = -1
 
     // VSync-coalesced drag layout updater to prevent SurfaceFlinger buffer starvation
     private var pendingPositionUpdate = false
@@ -968,9 +1031,15 @@ class EnhancedFloatingClockView(
         if (prev.isLocked != newConfig.isLocked) {
             applyWindowFlagsForLockState()
             applyLabelThemeAndStrings(isCurrentThemeDark())
+            if (newConfig.isLocked) {
+                pulseLockFeedback()
+            }
         }
 
         val needsDisplayRefresh = prev.themeMode != newConfig.themeMode ||
+            prev.darkSkinId != newConfig.darkSkinId ||
+            prev.lightSkinId != newConfig.lightSkinId ||
+            prev.manualSkinId != newConfig.manualSkinId ||
             prev.languageCode != newConfig.languageCode ||
             prev.timezoneMode != newConfig.timezoneMode ||
             prev.timeZoneId != newConfig.timeZoneId ||
@@ -1052,14 +1121,24 @@ class EnhancedFloatingClockView(
         return (dp * density).toInt()
     }
 
+    private fun currentEffectiveSkin(): ClockSkin {
+        return resolveEffectiveClockSkin(config, isSystemDarkMode(context), hasEffectiveProAccess(context))
+    }
+
     private fun isCurrentThemeDark(): Boolean {
-        return resolveIsDarkTheme(config.themeMode, isSystemDarkMode(context))
+        return currentEffectiveSkin().isDark
+    }
+
+    private fun isCurrentThemeRacing(): Boolean {
+        return currentEffectiveSkin() == ClockSkin.RACING_CRIMSON
     }
 
     private fun createFloatingView() {
         Log.d(TAG, "Creating floating clock view: ${config.name}")
 
         val isDark = isCurrentThemeDark()
+        val isRacing = isCurrentThemeRacing()
+        val housingDark = isDark && !isRacing
         val scale = currentScaleFactor()
         val strings = getAppStrings(config.languageCode)
 
@@ -1075,8 +1154,8 @@ class EnhancedFloatingClockView(
             Typeface.MONOSPACE
         }
 
-        // 1. Plump 3D Skeuomorphic Outer Chassis Container (Dark Screen 15 & Light Screen 8)
-        val container = FloatingChassisContainer(context, isDark, scale).apply {
+        // 1. Plump 3D Skeuomorphic Outer Chassis Container (Ceramic White when Racing Crimson)
+        val container = FloatingChassisContainer(context, housingDark, scale).apply {
             minimumWidth = dpToPx(258f)
             setPadding(dpToPx(12f), dpToPx(10f), dpToPx(12f), dpToPx(10f))
         }
@@ -1096,7 +1175,7 @@ class EnhancedFloatingClockView(
             }
         }
 
-        val dotView = GlowingEmeraldDotView(context, scale, config.isLocked).apply {
+        val dotView = GlowingEmeraldDotView(context, scale, config.isLocked, isRacing).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1118,7 +1197,7 @@ class EnhancedFloatingClockView(
         headerRow.addView(headerTitle)
 
         // Tactile 3D Mini Close Button (Hidden by default, toggled on widget tap)
-        val closeButton = TactileCloseButtonView(context, isDark, scale).apply {
+        val closeButton = TactileCloseButtonView(context, housingDark, scale).apply {
             visibility = View.INVISIBLE
             setOnClickListener { view ->
                 view.performChronosHaptic(HapticCue.SWITCH_OFF, config.isHapticEnabled)
@@ -1133,6 +1212,7 @@ class EnhancedFloatingClockView(
 
         // 3. Deep Sunken Recessed Digital LCD Screen + Fixed-Dimension Time Readout
         val screenView = FloatingRecessedScreenView(context, fontBold, isDark, scale).apply {
+            setRacingTheme(isRacing)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1157,7 +1237,7 @@ class EnhancedFloatingClockView(
             }
         }
 
-        val moveIcon = MoveArrowsIconView(context, isDark, scale).apply {
+        val moveIcon = MoveArrowsIconView(context, housingDark, scale).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1203,7 +1283,10 @@ class EnhancedFloatingClockView(
 
     private fun applyLabelThemeAndStrings(isDark: Boolean) {
         val strings = getAppStrings(config.languageCode)
+        val isRacing = isCurrentThemeRacing()
+        val housingDark = isDark && !isRacing
         dotViewRef?.setLocked(config.isLocked)
+        dotViewRef?.setRacingTheme(isRacing)
         if (config.isLocked) {
             closeBtn?.visibility = View.INVISIBLE
             moveIconView?.visibility = View.GONE
@@ -1213,25 +1296,25 @@ class EnhancedFloatingClockView(
 
         headerTitleView?.apply {
             text = strings.floatingHeaderTitle
-            if (isDark) {
+            if (housingDark) {
                 setTextColor(Color.parseColor("#B0B6C2"))
                 setShadowLayer(dpToPx(1.5f).toFloat(), 0f, dpToPx(1f).toFloat(), Color.argb(200, 0, 0, 0))
             } else {
-                setTextColor(Color.parseColor("#475569"))
-                setShadowLayer(dpToPx(1f).toFloat(), 0f, dpToPx(1f).toFloat(), Color.argb(200, 255, 255, 255))
+                setTextColor(Color.parseColor("#334155"))
+                setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
             }
         }
         dragLabelView?.apply {
             text = if (config.isLocked) strings.floatingLockedHint else strings.floatingDragToMove
             if (config.isLocked) {
-                setTextColor(if (isDark) Color.parseColor("#FBBF24") else Color.parseColor("#D97706"))
+                setTextColor(if (housingDark) Color.parseColor("#FBBF24") else Color.parseColor("#D97706"))
                 setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
-            } else if (isDark) {
+            } else if (housingDark) {
                 setTextColor(Color.parseColor("#737986"))
                 setShadowLayer(dpToPx(1f).toFloat(), 0f, dpToPx(1f).toFloat(), Color.argb(180, 0, 0, 0))
             } else {
-                setTextColor(Color.parseColor("#64748B"))
-                setShadowLayer(dpToPx(1f).toFloat(), 0f, dpToPx(1f).toFloat(), Color.argb(200, 255, 255, 255))
+                setTextColor(Color.parseColor("#334155"))
+                setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
             }
         }
         applySyncBadgeState(isDark)
@@ -1254,7 +1337,10 @@ class EnhancedFloatingClockView(
                 }
                 ntpState.status == NtpSyncStatus.SYNCED || ntpState.hasCachedOffset -> {
                     text = "±${ntpState.accuracyMs}ms"
-                    if (isDark) {
+                    if (isCurrentThemeRacing()) {
+                        setTextColor(Color.parseColor("#EF4444"))
+                        setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                    } else if (isDark) {
                         setTextColor(Color.parseColor("#34D399"))
                         setShadowLayer(dpToPx(3f).toFloat(), 0f, 0f, Color.argb(120, 16, 185, 129))
                     } else {
@@ -1311,6 +1397,32 @@ class EnhancedFloatingClockView(
         return x.coerceIn(bounds[0], bounds[1]) to y.coerceIn(bounds[2], bounds[3])
     }
 
+    private fun isLandscapeOrientation(): Boolean {
+        return context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    }
+
+    private fun pulseLockFeedback() {
+        val view = floatingView ?: return
+        view.performChronosHaptic(HapticCue.SWITCH_ON, config.isHapticEnabled)
+        chassisContainer?.let { container ->
+            container.animate().cancel()
+            container.animate()
+                .scaleX(1.035f)
+                .scaleY(1.035f)
+                .alpha(0.78f)
+                .setDuration(110L)
+                .withEndAction {
+                    container.animate()
+                        .scaleX(1.0f)
+                        .scaleY(1.0f)
+                        .alpha(1.0f)
+                        .setDuration(130L)
+                        .start()
+                }
+                .start()
+        }
+    }
+
     private fun registerConfigCallbacks() {
         unregisterConfigCallbacks()
         val callbacks = object : ComponentCallbacks {
@@ -1319,18 +1431,26 @@ class EnhancedFloatingClockView(
                 val view = floatingView ?: return
                 val params = activeLayoutParams ?: return
                 val wm = windowManager ?: return
+                snapAnimator?.cancel()
                 updateDisplay()
-                val (clampedX, clampedY) = clampPosition(params.x, params.y)
+                val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val desiredX = if (isLandscape && config.hasLandscapePosition) config.landscapeX else config.x
+                val desiredY = if (isLandscape && config.hasLandscapePosition) config.landscapeY else config.y
+                val (clampedX, clampedY) = clampPosition(desiredX, desiredY)
                 if (clampedX != params.x || clampedY != params.y) {
                     params.x = clampedX
                     params.y = clampedY
                     targetX = clampedX
                     targetY = clampedY
-                    config = config.copy(x = clampedX, y = clampedY)
+                    config = if (isLandscape) {
+                        config.copy(landscapeX = clampedX, landscapeY = clampedY, hasLandscapePosition = true)
+                    } else {
+                        config.copy(x = clampedX, y = clampedY)
+                    }
                     if (view.isAttachedToWindow) {
                         runCatching { wm.updateViewLayout(view, params) }
                     }
-                    onPositionChanged?.invoke(clampedX, clampedY)
+                    onPositionChanged?.invoke(clampedX, clampedY, isLandscape)
                 }
             }
 
@@ -1377,10 +1497,17 @@ class EnhancedFloatingClockView(
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
-        val (initialClampedX, initialClampedY) = clampPosition(config.x, config.y)
-        if (initialClampedX != config.x || initialClampedY != config.y) {
-            config = config.copy(x = initialClampedX, y = initialClampedY)
-            onPositionChanged?.invoke(initialClampedX, initialClampedY)
+        val isLandscape = isLandscapeOrientation()
+        val rawX = if (isLandscape && config.hasLandscapePosition) config.landscapeX else config.x
+        val rawY = if (isLandscape && config.hasLandscapePosition) config.landscapeY else config.y
+        val (initialClampedX, initialClampedY) = clampPosition(rawX, rawY)
+        if (initialClampedX != rawX || initialClampedY != rawY) {
+            config = if (isLandscape) {
+                config.copy(landscapeX = initialClampedX, landscapeY = initialClampedY, hasLandscapePosition = true)
+            } else {
+                config.copy(x = initialClampedX, y = initialClampedY)
+            }
+            onPositionChanged?.invoke(initialClampedX, initialClampedY, isLandscape)
         }
 
         val params = WindowManager.LayoutParams(
@@ -1417,6 +1544,7 @@ class EnhancedFloatingClockView(
             try {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        snapAnimator?.cancel()
                         initialX = params.x
                         initialY = params.y
                         targetX = params.x
@@ -1460,8 +1588,12 @@ class EnhancedFloatingClockView(
                             val maxX = bounds[1]
                             val clampedY = targetY.coerceIn(bounds[2], bounds[3])
                             var finalX = targetX.coerceIn(minX, maxX)
+                            val isLandscape = isLandscapeOrientation()
                             var snapped = false
-                            if (abs(finalX - minX) <= snapThreshold) {
+                            if (config.isSnapToEdgeEnabled) {
+                                finalX = if (abs(finalX - minX) <= abs(maxX - finalX)) minX else maxX
+                                snapped = true
+                            } else if (abs(finalX - minX) <= snapThreshold) {
                                 finalX = minX
                                 snapped = true
                             } else if (abs(finalX - maxX) <= snapThreshold) {
@@ -1471,17 +1603,35 @@ class EnhancedFloatingClockView(
                             if (snapped) {
                                 view.performChronosHaptic(HapticCue.SNAP_EDGE, config.isHapticEnabled)
                             }
+                            val startX = params.x
                             targetX = finalX
                             targetY = clampedY
-                            if (params.x != finalX || params.y != clampedY) {
+                            params.y = clampedY
+                            if (config.isSnapToEdgeEnabled && startX != finalX && view.isAttachedToWindow) {
+                                snapAnimator?.cancel()
+                                snapAnimator = ValueAnimator.ofInt(startX, finalX).apply {
+                                    setDuration(180L)
+                                    interpolator = DecelerateInterpolator()
+                                    addUpdateListener { anim ->
+                                        if (isShowing && view.isAttachedToWindow) {
+                                            params.x = anim.animatedValue as Int
+                                            runCatching { windowManager?.updateViewLayout(view, params) }
+                                        }
+                                    }
+                                    start()
+                                }
+                            } else if (params.x != finalX || params.y != clampedY) {
                                 params.x = finalX
-                                params.y = clampedY
                                 if (view.isAttachedToWindow) {
                                     runCatching { windowManager?.updateViewLayout(view, params) }
                                 }
                             }
-                            config = config.copy(x = finalX, y = clampedY)
-                            onPositionChanged?.invoke(finalX, clampedY)
+                            config = if (isLandscape) {
+                                config.copy(landscapeX = finalX, landscapeY = clampedY, hasLandscapePosition = true)
+                            } else {
+                                config.copy(x = finalX, y = clampedY)
+                            }
+                            onPositionChanged?.invoke(finalX, clampedY, isLandscape)
                         } else if (event.actionMasked == MotionEvent.ACTION_UP &&
                             deltaX <= touchSlop && deltaY <= touchSlop && duration < 400
                         ) {
@@ -1515,6 +1665,8 @@ class EnhancedFloatingClockView(
     }
 
     private fun cleanup() {
+        snapAnimator?.cancel()
+        snapAnimator = null
         unregisterConfigCallbacks()
         stopTimeUpdate()
         if (pendingPositionUpdate) {
@@ -1554,8 +1706,8 @@ class EnhancedFloatingClockView(
             override fun run() {
                 try {
                     if (isShowing && recessedScreenView != null) {
-                        updateTime()
-                        handler?.postDelayed(this, currentUpdateIntervalMs())
+                        val nextDelayMs = updateTime()
+                        handler?.postDelayed(this, nextDelayMs)
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Error updating time for ${config.name}", e)
@@ -1573,53 +1725,72 @@ class EnhancedFloatingClockView(
         timeRunnable = null
     }
 
-    private fun updateTime() {
-        val elapsedNow = SystemClock.elapsedRealtime()
-        val intervalMs = currentUpdateIntervalMs()
-        if (elapsedNow - lastUpdateTime < intervalMs - 8) {
-            return
-        }
-        lastUpdateTime = elapsedNow
-
+    private fun updateTime(): Long {
+        val nowMs = ntpSyncManager.currentTimeMillis(config.isNtpSyncEnabled)
         val effectiveTzId = if (config.timezoneMode == "system") {
             TimeZone.getDefault().id
         } else {
             config.timeZoneId
         }
-        val timeZone = TimeZone.getTimeZone(effectiveTzId)
-        val calendar = Calendar.getInstance(timeZone).apply {
-            timeInMillis = ntpSyncManager.currentTimeMillis(config.isNtpSyncEnabled)
+        val currentSecondEpoch = nowMs / 1000L
+
+        if (currentSecondEpoch != lastFormattedSecondEpoch ||
+            effectiveTzId != lastFormattedTzId ||
+            config.is24HourFormat != lastFormatted24h
+        ) {
+            lastFormattedSecondEpoch = currentSecondEpoch
+            lastFormattedTzId = effectiveTzId
+            lastFormatted24h = config.is24HourFormat
+            reusableCalendar.timeZone = TimeZone.getTimeZone(effectiveTzId)
+            reusableCalendar.timeInMillis = nowMs
+
+            val hour = if (config.is24HourFormat) {
+                reusableCalendar.get(Calendar.HOUR_OF_DAY)
+            } else {
+                reusableCalendar.get(Calendar.HOUR).let { if (it == 0) 12 else it }
+            }
+            val minute = reusableCalendar.get(Calendar.MINUTE)
+            val second = reusableCalendar.get(Calendar.SECOND)
+            val hStr = if (hour < 10) "0$hour" else "$hour"
+            val mStr = if (minute < 10) "0$minute" else "$minute"
+            val sStr = if (second < 10) "0$second" else "$second"
+            cachedHms = "$hStr:$mStr:$sStr"
+            cachedAmPm = if (config.is24HourFormat) {
+                ""
+            } else if (reusableCalendar.get(Calendar.AM_PM) == Calendar.AM) {
+                "AM"
+            } else {
+                "PM"
+            }
         }
 
-        val hour = if (config.is24HourFormat) {
-            calendar.get(Calendar.HOUR_OF_DAY)
+        val msIntoSec = (nowMs % 1000L).let { if (it < 0L) it + 1000L else it }
+        return if (config.showCentiseconds) {
+            val cs = (msIntoSec / 10L).toInt()
+            if (cs != lastCentisecond || lastUpdateTime == 0L) {
+                lastCentisecond = cs
+                val msStr = if (cs < 10) "0$cs" else "$cs"
+                recessedScreenView?.setTime(cachedHms, msStr, cachedAmPm, true)
+            }
+            lastUpdateTime = SystemClock.elapsedRealtime()
+            HIGH_PRECISION_INTERVAL_MS
         } else {
-            calendar.get(Calendar.HOUR).let { if (it == 0) 12 else it }
+            recessedScreenView?.setTime(cachedHms, "00", cachedAmPm, false)
+            lastUpdateTime = SystemClock.elapsedRealtime()
+            (1000L - msIntoSec).coerceIn(16L, 1000L)
         }
-        val minute = calendar.get(Calendar.MINUTE)
-        val second = calendar.get(Calendar.SECOND)
-        val millisecond = calendar.get(Calendar.MILLISECOND)
-        val centisecond = (millisecond / 10) % 100
-
-        val hms = String.format(Locale.US, "%02d:%02d:%02d", hour, minute, second)
-        val amPm = if (config.is24HourFormat) {
-            ""
-        } else if (calendar.get(Calendar.AM_PM) == Calendar.AM) {
-            "AM"
-        } else {
-            "PM"
-        }
-        val ms = String.format(Locale.US, "%02d", centisecond)
-        recessedScreenView?.setTime(hms, ms, amPm, config.showCentiseconds)
     }
 
     private fun updateDisplay() {
         val isDark = isCurrentThemeDark()
+        val isRacing = isCurrentThemeRacing()
+        val housingDark = isDark && !isRacing
         floatingView?.setDarkTheme(isDark)
-        chassisContainer?.setDarkTheme(isDark)
+        chassisContainer?.setDarkTheme(housingDark)
         recessedScreenView?.setDarkTheme(isDark)
-        closeBtn?.setDarkTheme(isDark)
-        moveIconView?.setDarkTheme(isDark)
+        recessedScreenView?.setRacingTheme(isRacing)
+        closeBtn?.setDarkTheme(housingDark)
+        moveIconView?.setDarkTheme(housingDark)
         applyLabelThemeAndStrings(isDark)
         lastUpdateTime = 0L
         updateTime()

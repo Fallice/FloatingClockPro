@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Đồng Hồ Nổi</string>
+    <string name="tile_label">Đồng Hồ Nổi</string>
+    <string name="widget_label_compact">Đồng Hồ Nổi · Gọn (2×1)</string>
+    <string name="widget_label_standard">Đồng Hồ Nổi · Chuẩn (3×2)</string>
+    <string name="widget_label_large">Đồng Hồ Nổi · Rộng (4×2)</string>
+    <string name="widget_description_compact">Tiện ích đồng hồ nhỏ gọn kèm nút bật cửa sổ nổi</string>
+    <string name="widget_description_standard">Tiện ích đồng hồ hỗ trợ giao diện, múi giờ và đồng bộ NTP</string>
+    <string name="widget_description_large">Tiện ích đồng hồ cỡ lớn hiển thị ngày, múi giờ và đồng bộ NTP</string>
+</resources>

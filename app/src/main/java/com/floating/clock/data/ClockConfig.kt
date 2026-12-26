@@ -5,20 +5,42 @@ import androidx.compose.ui.graphics.Color
 import com.floating.clock.R
 import java.util.*
 
+enum class ClockSkin(
+    val id: String,
+    val isDark: Boolean,
+    val isPro: Boolean
+) {
+    OBSIDIAN_DARK("obsidian_dark", isDark = true, isPro = false),
+    RACING_CRIMSON("racing_crimson", isDark = true, isPro = true),
+    PORCELAIN_LIGHT("porcelain_light", isDark = false, isPro = false);
+
+    companion object {
+        fun fromId(id: String?): ClockSkin {
+            return entries.firstOrNull { it.id == id } ?: OBSIDIAN_DARK
+        }
+    }
+}
+
 data class ClockConfig(
     val id: String = "master_clock",
     val name: String = "Chronos Clock",
     val timeZoneId: String = TimeZone.getDefault().id,
     val timezoneMode: String = "system",    // "system" or specific TimeZone ID
-    val themeMode: String = "system",       // "system", "dark", "light"
+    val themeMode: String = "system",       // "system", "dark", "light", "manual"
+    val darkSkinId: String = ClockSkin.OBSIDIAN_DARK.id,
+    val lightSkinId: String = ClockSkin.PORCELAIN_LIGHT.id,
+    val manualSkinId: String = ClockSkin.OBSIDIAN_DARK.id,
     val languageCode: String = "system",    // "system", "en", "zh-CN", "zh-TW", "ja", "es", "de", "fr"
     val is24HourFormat: Boolean = true,
     val showDate: Boolean = true,
     val showWeekday: Boolean = true,
     val showCentiseconds: Boolean = true,
     val showWidgetCentiseconds: Boolean = true,
+    val showStandbyCentiseconds: Boolean = true,
+    val standbyLayoutStyle: String = "classic", // "classic", "dual"
     val isHapticEnabled: Boolean = true,
     val isLocked: Boolean = false,
+    val isSnapToEdgeEnabled: Boolean = false,
     val isNtpSyncEnabled: Boolean = true,
     val isNotificationControlsEnabled: Boolean = false,
     
@@ -32,9 +54,12 @@ data class ClockConfig(
     val cornerRadius: Float = 16f,
     val borderWidth: Float = 2f,
     
-    // 位置配置
+    // 位置配置（竖屏与横屏独立记忆）
     val x: Int = 50,
     val y: Int = 200,
+    val landscapeX: Int = 50,
+    val landscapeY: Int = 200,
+    val hasLandscapePosition: Boolean = false,
     
     // 显示配置
     val isEnabled: Boolean = true

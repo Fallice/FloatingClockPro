@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">นาฬิกาลอย</string>
+    <string name="tile_label">นาฬิกาลอย</string>
+    <string name="widget_label_compact">นาฬิกาลอย · มินิ (2×1)</string>
+    <string name="widget_label_standard">นาฬิกาลอย · มาตรฐาน (3×2)</string>
+    <string name="widget_label_large">นาฬิกาลอย · กว้าง (4×2)</string>
+    <string name="widget_description_compact">วิดเจ็ตนาฬิกาขนาดกะทัดรัดพร้อมปุ่มเปิดนาฬิกาลอย</string>
+    <string name="widget_description_standard">วิดเจ็ตนาฬิกาที่รองรับธีม เขตเวลา และซิงค์ NTP</string>
+    <string name="widget_description_large">วิดเจ็ตนาฬิกาแบบกว้างพร้อมวันที่ เขตเวลา และซิงค์ NTP</string>
+</resources>

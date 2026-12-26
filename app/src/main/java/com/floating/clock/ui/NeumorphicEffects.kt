@@ -20,6 +20,7 @@ fun Modifier.neumorphicCircularShadow(
     elevation: Dp = 12.dp,
     shadowColor: Color = Color.Black.copy(alpha = 0.90f),
     highlightColor: Color = Color.White.copy(alpha = 0.08f),
+    contactShadowColor: Color = Color.Black.copy(alpha = 0.95f),
     offsetX: Dp = 6.dp,
     offsetY: Dp = 8.dp,
     blurRadius: Dp = 16.dp,
@@ -47,7 +48,7 @@ fun Modifier.neumorphicCircularShadow(
         // 2. Bottom-Right Sharp Contact Shadow
         val contactPaint = android.graphics.Paint().apply {
             isAntiAlias = true
-            color = Color.Black.copy(alpha = 0.95f).toArgb()
+            color = contactShadowColor.toArgb()
             maskFilter = BlurMaskFilter(4.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
         }
         native.drawCircle(
@@ -79,6 +80,7 @@ fun Modifier.neumorphicRectShadow(
     cornerRadius: Dp = 20.dp,
     shadowColor: Color = Color.Black.copy(alpha = 0.92f),
     highlightColor: Color = Color.White.copy(alpha = 0.06f),
+    contactShadowColor: Color = Color.Black.copy(alpha = 0.85f),
     offsetY: Dp = 14.dp,
     blurRadius: Dp = 24.dp
 ): Modifier = this.drawBehind {
@@ -106,7 +108,7 @@ fun Modifier.neumorphicRectShadow(
         // 2. Tighter Soft Shadow
         val softPaint = android.graphics.Paint().apply {
             isAntiAlias = true
-            color = Color.Black.copy(alpha = 0.85f).toArgb()
+            color = contactShadowColor.toArgb()
             maskFilter = BlurMaskFilter(10.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
         }
         native.drawRoundRect(
